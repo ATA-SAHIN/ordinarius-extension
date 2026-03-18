@@ -1,0 +1,13 @@
+import * as z from "zod";
+import { blockItemWrapperSchema } from "../schemas/index.js";
+
+export const isBlockItemWrapper = (
+  block: unknown,
+): block is z.infer<
+  ReturnType<typeof blockItemWrapperSchema<z.ZodObject<z.ZodRawShape>>>
+> => {
+  const baseSchema = z.object({});
+  const schema = blockItemWrapperSchema(baseSchema);
+
+  return schema.safeParse(block).success;
+};
