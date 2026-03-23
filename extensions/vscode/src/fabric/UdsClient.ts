@@ -17,10 +17,10 @@ import {
 
 /**
  * UDS Configuration
+ * Monorepo-optimized: Direct path to core/fabric socket
  */
 const UDS_CONFIG = {
-  socketPath:
-    "/home/ata/Desktop/Y/ordinarius-v1/engines/ordinarius-core/run/ordinarius.sock",
+  socketPath: "/home/ata/Desktop/Y/run/ordinarius.sock",
   timeout: 30000, // 30 seconds
   maxRetries: 3,
 } as const;

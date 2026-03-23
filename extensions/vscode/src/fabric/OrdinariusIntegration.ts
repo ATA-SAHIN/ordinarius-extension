@@ -204,8 +204,8 @@ export class OrdinariusIntegration implements vscode.Disposable {
       `**Socket Available**: ${isAvailable ? "✅ Yes" : "❌ No"}`,
       `**Backend Online**: ${isOnline ? "✅ Yes" : "❌ No"}`,
       "",
-      "## Socket Path",
-      "`/home/ata/Desktop/Y/ordinarius-v1/engines/ordinarius-core/run/ordinarius.sock`",
+      "## Socket Path (Monorepo)",
+      "`/home/ata/Desktop/Y/run/ordinarius.sock`",
       "",
       "## Commands",
       "- `Ordinarius: Ping` - Test backend connection",
@@ -214,8 +214,8 @@ export class OrdinariusIntegration implements vscode.Disposable {
       "",
       "## Start Backend",
       "```bash",
-      "cd /home/ata/Desktop/Y/ordinarius-v1/engines/ordinarius-core",
-      "./target/release/ordinarius-core",
+      "cd /home/ata/Desktop/Y",
+      "./core/fabric/target/release/ordinarius-core",
       "```",
     ].join("\n");
 
