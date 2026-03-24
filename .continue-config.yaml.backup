@@ -23,5 +23,5 @@ models:
 
 tools:
   - type: read_file
-  - type: edit_file
-  - type: write_file
+  - type: edit_existing_file
+  - type: create_new_file
