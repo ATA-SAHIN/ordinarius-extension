@@ -1,4 +1,5 @@
 const fs = require("fs");
+const path = require("path");
 
 const { writeBuildTimestamp } = require("./utils");
 
@@ -54,6 +55,21 @@ const esbuildConfig = {
             } catch (e) {
               console.error("Failed to write esbuild meta file", e);
             }
+            
+            // Copy tree-sitter.wasm to out directory
+            try {
+              const wasmSource = path.join(__dirname, "../../../core/vendor/tree-sitter.wasm");
+              const wasmDest = path.join(__dirname, "../out/tree-sitter.wasm");
+              if (fs.existsSync(wasmSource)) {
+                fs.copyFileSync(wasmSource, wasmDest);
+                console.log("Copied tree-sitter.wasm to out directory");
+              } else {
+                console.warn("Warning: tree-sitter.wasm not found at", wasmSource);
+              }
+            } catch (e) {
+              console.error("Failed to copy tree-sitter.wasm", e);
+            }
+            
             console.log("VS Code Extension esbuild complete"); // used verbatim in vscode tasks to detect completion
           }
         });
