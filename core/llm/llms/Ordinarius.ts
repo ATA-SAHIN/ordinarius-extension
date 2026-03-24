@@ -1,204 +1,309 @@
 /**
  * Ordinarius LLM Provider
  *
- * RFC-2119 Compliance:
- * - MUST use UDS for communication (not HTTP)
- * - MUST use harmonized opcodes from MPRA v5.0
- * - MUST support streaming responses
+ * OpenAI-compatible HTTP API provider with full tool calling support.
+ * Uses the same format as Open WebUI for seamless agent mode integration.
  */
 
-import * as net from "net";
-import { ChatMessage, CompletionOptions, LLMOptions } from "../../index.js";
+import { streamResponse } from "@continuedev/fetch";
+import { ChatMessage, CompletionOptions, LLMOptions, Tool } from "../../index.js";
+import { renderChatMessage } from "../../util/messageContent.js";
 import { BaseLLM } from "../index.js";
 
-// Harmonized opcodes (source: ordinarius-core/src/fabric/mod.rs)
-const MessageType = {
-  Ping: 0x01,
-  Pong: 0x02,
-  Chat: 0x03,
-  ChatResponse: 0x04,
-  GetModels: 0x50,
-  GetModelsResponse: 0x51,
-};
+// OpenAI-compatible chat message format
+interface OpenAIChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  name?: string;
+  tool_calls?: OpenAIToolCall[];
+  tool_call_id?: string;
+}
 
-// Default socket path
-const DEFAULT_SOCKET_PATH =
-  "/home/ata/Desktop/Y/ordinarius-v1/engines/ordinarius-core/run/ordinarius.sock";
+// OpenAI-compatible tool call format
+interface OpenAIToolCall {
+  id: string;
+  type: "function";
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+// OpenAI-compatible chat completion request
+interface OpenAIChatCompletionRequest {
+  model: string;
+  messages: OpenAIChatMessage[];
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  stream?: boolean;
+  stop?: string | string[];
+  presence_penalty?: number;
+  frequency_penalty?: number;
+  tools?: Tool[];
+  tool_choice?: "auto" | "none" | { type: "function"; function: { name: string } };
+}
+
+// OpenAI-compatible streaming response chunk
+interface OpenAIChatCompletionChunk {
+  id: string;
+  object: string;
+  created: number;
+  model: string;
+  choices: Array<{
+    index: number;
+    delta: {
+      role?: string;
+      content?: string;
+      tool_calls?: Array<{
+        index: number;
+        id?: string;
+        type?: string;
+        function?: {
+          name?: string;
+          arguments?: string;
+        };
+      }>;
+    };
+    finish_reason: string | null;
+  }>;
+}
 
 export interface OrdinariusOptions extends LLMOptions {
-  socketPath?: string;
+  apiBase?: string;
+  apiKey?: string;
 }
 
 class Ordinarius extends BaseLLM {
   static providerName = "ordinarius";
   static defaultOptions: Partial<OrdinariusOptions> = {
+    apiBase: "http://localhost:8080/api",
     model: "qwen2.5-coder:7b",
   };
 
-  private socketPath: string;
-
   constructor(options: OrdinariusOptions) {
     super(options);
-    this.socketPath = options.socketPath || DEFAULT_SOCKET_PATH;
   }
 
   get providerName(): string {
     return "ordinarius";
   }
 
-  /**
-   * Check if backend is available
-   */
-  async ping(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const client = net.createConnection({ path: this.socketPath });
+  private getEndpoint(path: string): URL {
+    let base = this.apiBase || "http://localhost:8080/api";
 
-      client.on("connect", () => {
-        const message = Buffer.alloc(5);
-        message.writeUInt8(MessageType.Ping, 0);
-        message.writeUInt32LE(0, 1);
-        client.write(new Uint8Array(message));
-      });
+    // Binary compatibility: replace localhost with 127.0.0.1
+    if (process.env.IS_BINARY) {
+      base = base.replace("localhost", "127.0.0.1");
+    }
 
-      client.on("data", (data) => {
-        const responseType = data.readUInt8(0);
-        client.destroy();
-        resolve(responseType === MessageType.Pong);
-      });
+    // Ensure base ends with /
+    if (!base.endsWith("/")) {
+      base += "/";
+    }
 
-      client.on("error", () => {
-        resolve(false);
-      });
+    return new URL(path, base);
+  }
 
-      setTimeout(() => {
-        client.destroy();
-        resolve(false);
-      }, 5000);
-    });
+  private _convertToChatMessage(message: ChatMessage): OpenAIChatMessage {
+    const baseMessage: OpenAIChatMessage = {
+      role: message.role as "system" | "user" | "assistant" | "tool",
+      content: renderChatMessage(message),
+    };
+
+    // Add tool_calls for assistant messages
+    if (
+      message.role === "assistant" &&
+      "toolCalls" in message &&
+      message.toolCalls
+    ) {
+      baseMessage.tool_calls = message.toolCalls as OpenAIToolCall[];
+    }
+
+    // Add tool_call_id for tool response messages
+    if (message.role === "tool" && "toolCallId" in message) {
+      baseMessage.tool_call_id = message.toolCallId;
+    }
+
+    return baseMessage;
+  }
+
+  private _getChatCompletionRequest(
+    messages: ChatMessage[],
+    options: CompletionOptions,
+  ): OpenAIChatCompletionRequest {
+    const request: OpenAIChatCompletionRequest = {
+      model: this.model,
+      messages: messages.map((m) => this._convertToChatMessage(m)),
+      temperature: options.temperature,
+      top_p: options.topP,
+      max_tokens: options.maxTokens,
+      stream: options.stream ?? true,
+      stop: options.stop,
+      presence_penalty: options.presencePenalty,
+      frequency_penalty: options.frequencyPenalty,
+    };
+
+    // Add tools if provided
+    if (options.tools && options.tools.length > 0) {
+      request.tools = options.tools;
+      request.tool_choice = "auto";
+    }
+
+    return request;
   }
 
   /**
-   * Get available models from Ollama via UDS
-   */
-  async listModels(): Promise<string[]> {
-    return new Promise((resolve, reject) => {
-      const client = net.createConnection({ path: this.socketPath });
-
-      client.on("connect", () => {
-        const message = Buffer.alloc(5);
-        message.writeUInt8(MessageType.GetModels, 0);
-        message.writeUInt32LE(0, 1);
-        client.write(new Uint8Array(message));
-      });
-
-      client.on("data", (data) => {
-        const responseType = data.readUInt8(0);
-        if (responseType === MessageType.GetModelsResponse) {
-          const modelsStr = data.slice(2).toString("utf-8");
-          const models = modelsStr
-            .split(",")
-            .map((m) => m.trim())
-            .filter((m) => m);
-          client.destroy();
-          resolve(models);
-        } else {
-          client.destroy();
-          reject(new Error("Unexpected response"));
-        }
-      });
-
-      client.on("error", (err) => {
-        reject(err);
-      });
-    });
-  }
-
-  /**
-   * Stream chat completion via UDS binary protocol
+   * Stream chat completion via OpenAI-compatible HTTP API with tool calling support
    */
   protected async *_streamChat(
     messages: ChatMessage[],
     signal: AbortSignal,
     options: CompletionOptions,
   ): AsyncGenerator<ChatMessage> {
-    // Convert messages to prompt
-    const prompt = messages
-      .map(
-        (m) =>
-          `${m.role}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`,
-      )
-      .join("\n");
-
-    const encoder = new TextEncoder();
-    const promptData = encoder.encode(prompt);
-
-    const chunks: string[] = [];
-
-    await new Promise<void>((resolve, reject) => {
-      const client = net.createConnection({ path: this.socketPath });
-
-      signal.addEventListener("abort", () => {
-        client.destroy();
-        reject(new Error("Aborted"));
-      });
-
-      client.on("connect", () => {
-        // Send Chat message with harmonized opcode 0x03
-        const message = Buffer.alloc(5 + promptData.length);
-        message.writeUInt8(MessageType.Chat, 0);
-        message.writeUInt32LE(promptData.length, 1);
-        message.set(promptData, 5);
-        client.write(new Uint8Array(message));
-      });
-
-      client.on("data", (chunk) => {
-        if (chunk.length < 2) return;
-
-        const messageType = chunk.readUInt8(0);
-        const text = chunk.slice(2).toString("utf-8");
-
-        chunks.push(text);
-
-        // 0x04 = ChatResponse (final chunk)
-        if (messageType === MessageType.ChatResponse) {
-          client.destroy();
-          resolve();
-        }
-      });
-
-      client.on("error", (err) => {
-        reject(err);
-      });
-
-      client.on("close", () => {
-        resolve();
-      });
-    });
-
-    // Yield accumulated content
-    const fullContent = chunks.join("");
-    yield {
-      role: "assistant",
-      content: fullContent,
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
     };
+
+    // API key authentication
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const requestBody = this._getChatCompletionRequest(messages, options);
+
+    const response = await this.fetch(
+      this.getEndpoint("v1/chat/completions"),
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(requestBody),
+        signal,
+      },
+    );
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(
+        `Ordinarius API error (${response.status}): ${errorText}`,
+      );
+    }
+
+    // Streaming response
+    if (requestBody.stream) {
+      let buffer = "";
+      // Track tool calls across chunks (they come incrementally)
+      const toolCallsInProgress: Map<number, {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }> = new Map();
+
+      for await (const value of streamResponse(response)) {
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed === "data: [DONE]") {
+            continue;
+          }
+
+          if (trimmed.startsWith("data: ")) {
+            try {
+              const jsonStr = trimmed.slice(6); // Remove "data: " prefix
+              const chunk = JSON.parse(jsonStr) as OpenAIChatCompletionChunk;
+
+              const delta = chunk.choices[0]?.delta;
+              
+              // Handle content delta
+              if (delta?.content) {
+                yield {
+                  role: "assistant",
+                  content: delta.content,
+                };
+              }
+
+              // Handle tool calls delta (incremental)
+              if (delta?.tool_calls) {
+                for (const toolCallDelta of delta.tool_calls) {
+                  const index = toolCallDelta.index;
+                  
+                  if (!toolCallsInProgress.has(index)) {
+                    toolCallsInProgress.set(index, {
+                      id: toolCallDelta.id || "",
+                      type: "function",
+                      function: {
+                        name: toolCallDelta.function?.name || "",
+                        arguments: toolCallDelta.function?.arguments || "",
+                      },
+                    });
+                  } else {
+                    const existing = toolCallsInProgress.get(index)!;
+                    if (toolCallDelta.id) existing.id = toolCallDelta.id;
+                    // type is always "function"
+                    if (toolCallDelta.function?.name) {
+                      existing.function.name = toolCallDelta.function.name;
+                    }
+                    if (toolCallDelta.function?.arguments) {
+                      existing.function.arguments += toolCallDelta.function.arguments;
+                    }
+                  }
+                }
+
+                // Yield accumulated tool calls
+                const toolCalls = Array.from(toolCallsInProgress.values());
+                yield {
+                  role: "assistant",
+                  content: "",
+                  toolCalls: toolCalls,
+                };
+              }
+            } catch (e) {
+              // Skip malformed chunks
+              console.warn(`[Ordinarius] Failed to parse SSE chunk: ${trimmed}`, e);
+            }
+          }
+        }
+      }
+    } else {
+      // Non-streaming response
+      const data = await response.json();
+      const choice = data.choices[0];
+      
+      if (choice?.message?.tool_calls) {
+        yield {
+          role: "assistant",
+          content: choice.message.content || "",
+          toolCalls: choice.message.tool_calls,
+        };
+      } else {
+        yield {
+          role: "assistant",
+          content: choice?.message?.content || "",
+        };
+      }
+    }
   }
 
   /**
-   * Stream completion via UDS
+   * Stream completion
    */
   protected async *_streamComplete(
     prompt: string,
     signal: AbortSignal,
     options: CompletionOptions,
   ): AsyncGenerator<string> {
-    for await (const message of this._streamChat(
-      [{ role: "user", content: prompt }],
-      signal,
-      options,
-    )) {
-      if (typeof message.content === "string") {
-        yield message.content;
-      }
+    const messages: ChatMessage[] = [
+      {
+        role: "user",
+        content: prompt,
+      },
+    ];
+
+    for await (const chunk of this._streamChat(messages, signal, options)) {
+      yield renderChatMessage(chunk);
     }
   }
 
@@ -215,6 +320,50 @@ class Ordinarius extends BaseLLM {
       result += chunk;
     }
     return result;
+  }
+
+  /**
+   * List available models from Ordinarius backend
+   */
+  async listModels(): Promise<string[]> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+
+      if (this.apiKey) {
+        headers.Authorization = `Bearer ${this.apiKey}`;
+      }
+
+      const response = await this.fetch(
+        this.getEndpoint("v1/models"),
+        {
+          method: "GET",
+          headers,
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(`Failed to list models: ${response.status}`);
+      }
+
+      const data = await response.json();
+      
+      // OpenAI format: { data: [{ id: "model-name", ... }] }
+      if (data.data && Array.isArray(data.data)) {
+        return data.data.map((m: { id: string }) => m.id);
+      }
+      
+      // Alternative format: string array
+      if (Array.isArray(data)) {
+        return data;
+      }
+
+      return [];
+    } catch (error) {
+      console.error("[Ordinarius] Failed to list models:", error);
+      return [];
+    }
   }
 }
 

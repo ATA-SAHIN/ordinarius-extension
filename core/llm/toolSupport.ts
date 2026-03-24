@@ -456,6 +456,12 @@ export const PROVIDER_TOOL_SUPPORT: Record<string, (model: string) => boolean> =
         lower.includes("codestral")
       );
     },
+    // Ordinarius provider - always supports tools since it proxies to capable models
+    ordinarius: (_model) => {
+      // All Ordinarius models support tool calling
+      // The backend handles routing to appropriate models with native tool support
+      return true;
+    },
   };
 
 export function isRecommendedAgentModel(modelName: string): boolean {
