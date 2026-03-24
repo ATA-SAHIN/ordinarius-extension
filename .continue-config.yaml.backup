@@ -38,6 +38,21 @@ models:
       - apply
 
 tools:
+  # File operations
   - type: read_file
   - type: edit_existing_file
   - type: create_new_file
+  - type: read_currently_open_file
+  
+  # Terminal
+  - type: run_terminal_command
+  
+  # Search
+  - type: grep_search
+  - type: file_glob_search
+  - type: ls
+  
+  # Advanced
+  - type: codebase
+  - type: fetch_url_content
+  - type: search_web
