@@ -1,0 +1,27 @@
+name: Default
+version: 1.0.0
+
+models:
+  - name: Qwen
+    provider: ollama
+    model: qwen2.5-coder:7b
+  - name: RA
+    provider: ordinarius
+    model: deneme-2
+    apiKey: sk-971eb83fc1fd427b88b85d0a02a634a4
+    apiBase: http://localhost:8080/api
+  - name: ITSec
+    provider: ordinarius
+    model: deneme
+    apiKey: sk-971eb83fc1fd427b88b85d0a02a634a4
+    apiBase: http://localhost:8080/api
+  - name: Coder
+    provider: ordinarius
+    model: coder
+    apiKey: sk-971eb83fc1fd427b88b85d0a02a634a4
+    apiBase: http://localhost:8080/api
+
+tools:
+  - type: read_file
+  - type: edit_file
+  - type: write_file
