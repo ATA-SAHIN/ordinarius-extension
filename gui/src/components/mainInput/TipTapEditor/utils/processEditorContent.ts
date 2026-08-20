@@ -33,7 +33,12 @@ function resolveParagraph(p: JSONContent): [string, GetContextRequest[]] {
         case Text.name:
           return child.text;
         case Mention.name:
-          const attrs = child.attrs as MentionAttrs;
+          const attrs = child.attrs as any; // Cast to any to access custom attributes
+          if (attrs.itemType === "terminal") {
+            const content = attrs.renderInlineAs || attrs.label;
+            return `\n\`\`\`bash Terminal Selection\n${content}\n\`\`\`\n`;
+          }
+
           contextRequests.push({
             provider:
               attrs.itemType === "contextProvider" ? attrs.id : attrs.itemType!,
@@ -84,6 +89,18 @@ export function processEditorContent(editorState: JSONContent) {
         }
 
         const contextItem = p.attrs.item as ContextItemWithId;
+
+        // Bypass URI processing for terminal context which has no file paths.
+        if (contextItem.id.providerTitle === "terminal") {
+          const terminalText = `\n\`\`\`bash Terminal Selection\n${contextItem.content}\n\`\`\`\n`;
+          if (parts[parts.length - 1]?.type === "text") {
+            (parts[parts.length - 1] as TextMessagePart).text += "\n" + terminalText;
+          } else {
+            parts.push({ type: "text", text: terminalText });
+          }
+          break;
+        }
+
         const rif = ctxItemToRifWithContents(contextItem, true);
         selectedCode.push(rif);
 

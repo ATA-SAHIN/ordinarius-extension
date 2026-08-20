@@ -2,13 +2,37 @@ import { sentryVitePlugin } from "@sentry/vite-plugin";
 import react from "@vitejs/plugin-react-swc";
 import { resolve } from "path";
 import tailwindcss from "tailwindcss";
+
 import { defineConfig } from "vitest/config";
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  resolve: {
+    alias: {
+      // OpenClaw Control UI source tree
+      "@openclaw/ui": resolve(__dirname, "../../openclaw/ui/src"),
+      // OpenClaw backend modules imported by the UI
+      "@openclaw/backend": resolve(__dirname, "../../openclaw/src"),
+    },
+  },
   define: {
     __ORDINARIUS_MODE__: JSON.stringify(false),
   },
+  build: {
+    outDir: "dist",
+    sourcemap: true,
+    rollupOptions: {
+      input: {
+        index: resolve(__dirname, "index.html"),
+      },
+      output: {
+        entryFileNames: `assets/[name].js`,
+        chunkFileNames: `assets/[name]-[hash].js`,
+        assetFileNames: `assets/[name]-[hash].[ext]`
+      }
+    },
+  },
+  base: './',
   plugins: [
     react(),
     tailwindcss(),
@@ -17,22 +41,7 @@ export default defineConfig({
       project: "continue",
     }),
   ],
-  build: {
-    sourcemap: true,
 
-    // Change the output .js filename to not include a hash
-    rollupOptions: {
-      input: {
-        index: resolve(__dirname, "index.html"),
-        indexConsole: resolve(__dirname, "indexConsole.html"),
-      },
-      output: {
-        entryFileNames: `assets/[name].js`,
-        chunkFileNames: `assets/[name].js`,
-        assetFileNames: `assets/[name].[ext]`,
-      },
-    },
-  },
   server: {
     host: "0.0.0.0",
     port: 5173,

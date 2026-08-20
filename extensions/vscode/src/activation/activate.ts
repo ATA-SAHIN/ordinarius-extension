@@ -14,7 +14,17 @@ import { initializeOrdinarius } from "../fabric";
 import { OpenWebUIWebviewViewProvider } from "../OpenWebUIWebviewViewProvider";
 import { WebUIViewProvider } from "../WebUIViewProvider";
 import { OpenClawViewProvider } from "../OpenClawViewProvider";
-import { AuthTokenServer } from "../util/AuthTokenServer";
+import {
+  AuthTokenServer,
+  type OpenWebUiAuthOptions,
+} from "../util/AuthTokenServer";
+
+// TaskCoordinator for expert execution (Milestone 5)
+import {
+  TaskCoordinator,
+  runOrdinariusExpertFlow,
+  type RunExpertCommandArgs,
+} from "../specialists";
 
 /**
  * Setup global error filter to suppress benign warnings
@@ -120,9 +130,33 @@ export async function activateExtension(context: vscode.ExtensionContext) {
   );
   console.log("[MPRA] OpenClaw WebView registered");
 
-  // Start AuthTokenServer (HTTP proxy for Open WebUI)
-  // GOLDEN PATH: Connect to Open WebUI backend on port 8080
-  const authTokenServer = new AuthTokenServer("http://127.0.0.1:8080");
+  // Start AuthTokenServer (HTTP bridge on 3001; specialists + shared-mmap read token + base URL here)
+  const getOpenWebUiAuthOptions = async (): Promise<OpenWebUiAuthOptions> => {
+    const cfg = vscode.workspace.getConfiguration();
+    const base = (
+      cfg.get<string>("ordinarius.openWebUiBaseUrl") ?? "http://127.0.0.1:8080"
+    ).replace(/\/$/, "");
+    const email =
+      cfg.get<string>("ordinarius.openWebUiEmail") ?? "admin@localhost";
+    let password = cfg.get<string>("ordinarius.openWebUiPassword") ?? "";
+    if (!password) {
+      password =
+        (await context.secrets.get("ordinarius.openWebUi.password")) ?? "";
+    }
+    let apiKey = cfg.get<string>("ordinarius.openWebUiApiKey") ?? "";
+    if (!apiKey) {
+      apiKey =
+        (await context.secrets.get("ordinarius.openWebUi.apiKey")) ?? "";
+    }
+    return {
+      baseUrl: base,
+      email,
+      password,
+      apiKey: apiKey.trim() || undefined,
+    };
+  };
+
+  const authTokenServer = new AuthTokenServer(getOpenWebUiAuthOptions);
   authTokenServer
     .start()
     .then(() => {
@@ -139,6 +173,62 @@ export async function activateExtension(context: vscode.ExtensionContext) {
       WebUIViewProvider.stopProxy();
     },
   });
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (
+        e.affectsConfiguration("ordinarius.openWebUiBaseUrl") ||
+        e.affectsConfiguration("ordinarius.openWebUiEmail") ||
+        e.affectsConfiguration("ordinarius.openWebUiPassword") ||
+        e.affectsConfiguration("ordinarius.openWebUiApiKey")
+      ) {
+        authTokenServer.invalidateTokenCache();
+      }
+    }),
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "ordinarius.setOpenWebUiPassword",
+      async () => {
+        const pw = await vscode.window.showInputBox({
+          title: "Open WebUI password",
+          prompt:
+            "Stored in Secret Storage. Must match your Open WebUI user password.",
+          password: true,
+          ignoreFocusOut: true,
+        });
+        if (pw === undefined) {
+          return;
+        }
+        await context.secrets.store("ordinarius.openWebUi.password", pw);
+        authTokenServer.invalidateTokenCache();
+        void vscode.window.showInformationMessage(
+          "Open WebUI password saved. Retry native expert run.",
+        );
+      },
+    ),
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "ordinarius.setOpenWebUiApiKey",
+      async () => {
+        const key = await vscode.window.showInputBox({
+          title: "Open WebUI API key",
+          prompt:
+            "Optional: use instead of email/password. Stored in Secret Storage.",
+          password: true,
+          ignoreFocusOut: true,
+        });
+        if (key === undefined) {
+          return;
+        }
+        await context.secrets.store("ordinarius.openWebUi.apiKey", key);
+        authTokenServer.invalidateTokenCache();
+        void vscode.window.showInformationMessage(
+          "Open WebUI API key saved. Retry native expert run.",
+        );
+      },
+    ),
+  );
 
   const vscodeExtension = new VsCodeExtension(context);
 
@@ -174,11 +264,38 @@ export async function activateExtension(context: vscode.ExtensionContext) {
       vscode.ConfigurationTarget.Global,
     );
   } catch (error) {
-    console.error(
-      "Failed to register Continue config.yaml schema, most likely, YAML extension is not installed",
-      error,
+    console.warn(
+      "[MPRA] Silently skipping Continue config.yaml schema registration (YAML extension not installed in Dev Host)."
     );
   }
+
+  // TaskCoordinator instance (singleton for this extension activation)
+  const taskCoordinator = new TaskCoordinator(4096);
+  void taskCoordinator.warmStart();
+
+  // Register Ordinarius Expert Command (Milestone 5 - TaskCoordinator integration)
+  const runExpertCommand = vscode.commands.registerCommand(
+    "ordinarius.runExpert",
+    async (args?: RunExpertCommandArgs) => {
+      try {
+        return await runOrdinariusExpertFlow(taskCoordinator, args);
+      } catch (error) {
+        void vscode.window.showErrorMessage(
+          `Expert execution failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return undefined;
+      }
+    },
+  );
+
+  context.subscriptions.push(runExpertCommand);
+
+  // Register SAB Command for Golden Path (Zero-Copy) to prevent Unhandled Promise Rejections
+  context.subscriptions.push(
+    vscode.commands.registerCommand("ordinarius.registerSAB", () => {
+      console.log("[MPRA] SAB registration acknowledged from frontend.");
+    })
+  );
 
   const api = new VsCodeContinueApi(vscodeExtension);
   const continuePublicApi = {
@@ -189,8 +306,8 @@ export async function activateExtension(context: vscode.ExtensionContext) {
   // or entire extension for testing
   return process.env.NODE_ENV === "test"
     ? {
-        ...continuePublicApi,
-        extension: vscodeExtension,
-      }
+      ...continuePublicApi,
+      extension: vscodeExtension,
+    }
     : continuePublicApi;
 }

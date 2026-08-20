@@ -153,6 +153,26 @@
           "type": "number",
           "default": 60,
           "description": "The period of time in minutes between automatic syncs."
+        },
+        "ordinarius.openWebUiBaseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080",
+          "description": "Open WebUI base URL (no trailing slash). Must match the server used by specialists and AuthTokenServer (port 3001 bridge)."
+        },
+        "ordinarius.openWebUiEmail": {
+          "type": "string",
+          "default": "admin@localhost",
+          "description": "Open WebUI sign-in email when using password auth (api/v1/auths/signin)."
+        },
+        "ordinarius.openWebUiPassword": {
+          "type": "string",
+          "default": "",
+          "description": "Optional plain-text password for local dev only. Prefer command Ordinarius: Set Open WebUI Password (Secret Storage)."
+        },
+        "ordinarius.openWebUiApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Open WebUI API key (Bearer). If set, email/password sign-in is skipped. Prefer command Ordinarius: Set Open WebUI API Key for secrets."
         }
       }
     },
@@ -381,9 +401,31 @@
         "category": "Ordinarius",
         "title": "Open in new window",
         "group": "Ordinarius"
+      },
+      {
+        "command": "ordinarius.runExpert",
+        "category": "Ordinarius",
+        "title": "Run Expert (SINGLE/MULTI/AUTO)",
+        "group": "Ordinarius",
+        "icon": "$(run)"
+      },
+      {
+        "command": "ordinarius.setOpenWebUiPassword",
+        "category": "Ordinarius",
+        "title": "Set Open WebUI Password (Secret Storage)"
+      },
+      {
+        "command": "ordinarius.setOpenWebUiApiKey",
+        "category": "Ordinarius",
+        "title": "Set Open WebUI API Key (Secret Storage)"
       }
     ],
     "keybindings": [
+      {
+        "command": "ordinarius.runExpert",
+        "mac": "cmd+shift+e",
+        "key": "ctrl+shift+e"
+      },
       {
         "command": "continue.focusContinueInput",
         "mac": "cmd+l",
@@ -565,17 +607,17 @@
         {
           "command": "continue.newSession",
           "group": "navigation@1",
-          "when": "view == continue.continueGUIView"
+          "when": "view == continue.continueGUIView || view == continue.continueSecondaryView || view == workbench.panel.ordinarius.view"
         },
         {
           "command": "continue.viewHistory",
           "group": "navigation@2",
-          "when": "view == continue.continueGUIView"
+          "when": "view == continue.continueGUIView || view == continue.continueSecondaryView || view == workbench.panel.ordinarius.view"
         },
         {
           "command": "continue.openConfigPage",
           "group": "navigation@4",
-          "when": "view == continue.continueGUIView"
+          "when": "view == continue.continueGUIView || view == continue.continueSecondaryView || view == workbench.panel.ordinarius.view"
         },
         {
           "command": "continue.clearConsole",
@@ -608,11 +650,6 @@
           "id": "webui",
           "title": "Ordinarius Lab",
           "icon": "media/webui-icon.svg"
-        },
-        {
-          "id": "openclaw",
-          "title": "OpenClaw",
-          "icon": "media/openclaw-icon.svg"
         }
       ],
       "secondarySidebar": [
@@ -640,21 +677,19 @@
           "visibility": "visible"
         }
       ],
-      "openclaw": [
-        {
-          "type": "webview",
-          "id": "continue.openclawView",
-          "name": "Agent",
-          "icon": "media/openclaw-icon.svg",
-          "visibility": "visible"
-        }
-      ],
       "continue": [
         {
           "type": "webview",
           "id": "continue.continueSecondaryView",
           "name": "Ordinarius",
           "icon": "media/sidebar-icon.png",
+          "visibility": "visible"
+        },
+        {
+          "type": "webview",
+          "id": "continue.openclawView",
+          "name": "OpenClaw Control",
+          "icon": "media/openclaw-icon.svg",
           "visibility": "visible"
         }
       ],
@@ -760,6 +795,9 @@
   "dependencies": {
     "@continuedev/config-types": "file:../../packages/config-types",
     "@continuedev/fetch": "file:../../packages/fetch",
+    "@mpra/specialist-openclaw": "workspace:*",
+    "@mpra/specialist-openhands": "workspace:*",
+    "@mpra/specialist-itsec": "workspace:*",
     "@mpra/shared-mmap": "workspace:*",
     "@mpra/sab-bridge": "workspace:*",
     "@electron/rebuild": "^3.7.2",

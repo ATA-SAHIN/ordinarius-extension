@@ -328,6 +328,7 @@ function CollapsibleOutputContainer({
 
 interface UnifiedTerminalCommandProps {
   command: string;
+  cwd?: string;
   output?: string;
   status?: "running" | "completed" | "failed" | "background";
   statusMessage?: string;
@@ -338,6 +339,7 @@ interface UnifiedTerminalCommandProps {
 
 export function UnifiedTerminalCommand({
   command,
+  cwd,
   output = "",
   status = "completed",
   statusMessage = "",
@@ -348,6 +350,12 @@ export function UnifiedTerminalCommand({
   const dispatch = useAppDispatch();
   const [isExpanded, setIsExpanded] = useState(true);
   const [outputExpanded, setOutputExpanded] = useState(false);
+
+  // Extract just the first word (the actual binary/command)
+  const cmdName = command ? command.split(" ")[0] : "Command";
+  // Extract basename of cwd
+  const cwdName = cwd ? cwd.split("/").pop() : "openclaw";
+  const headerText = `Command ${cmdName} in ${cwdName}`;
 
   // Determine running state
   const isRunning = toolCallState?.status === "calling" || status === "running";
@@ -440,7 +448,7 @@ export function UnifiedTerminalCommand({
                 isExpanded ? "rotate-0" : "-rotate-90"
               }`}
             />
-            <span className="text-description ml-2 select-none">Terminal</span>
+            <span className="text-description ml-2 select-none">{headerText}</span>
           </div>
 
           <div className="flex items-center gap-2.5">

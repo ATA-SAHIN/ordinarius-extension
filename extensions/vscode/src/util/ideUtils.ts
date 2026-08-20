@@ -232,8 +232,7 @@ export class VsCodeIdeUtils {
     vscode.workspace
       .openTextDocument(
         vscode.Uri.parse(
-          `${
-            VsCodeExtension.continueVirtualDocumentScheme
+          `${VsCodeExtension.continueVirtualDocumentScheme
           }:${encodeURIComponent(name)}?${encodeURIComponent(contents)}`,
         ),
       )
@@ -315,12 +314,18 @@ export class VsCodeIdeUtils {
     return `${lines
       .slice(range.start.line, range.end.line)
       .join("\n")}\n${lines[
-      range.end.line < lines.length - 1 ? range.end.line : lines.length - 1
-    ].slice(0, range.end.character)}`;
+        range.end.line < lines.length - 1 ? range.end.line : lines.length - 1
+      ].slice(0, range.end.character)}`;
   }
 
   async getTerminalContents(commands = -1): Promise<string> {
     const tempCopyBuffer = await vscode.env.clipboard.readText();
+
+    if (vscode.window.activeTerminal) {
+      vscode.window.activeTerminal.show(true);
+      await new Promise((resolve) => setTimeout(resolve, 150)); // Ensure terminal pane has UI focus
+    }
+
     if (commands < 0) {
       await vscode.commands.executeCommand(
         "workbench.action.terminal.selectAll",

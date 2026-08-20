@@ -1,6 +1,14 @@
 import * as http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 
+export type OpenWebUiAuthOptions = {
+  baseUrl: string;
+  email: string;
+  password: string;
+  /** If set, used as Bearer token (skips email/password sign-in). */
+  apiKey?: string;
+};
+
 /**
  * GOLDEN PATH: Unified Auth Token Server
  * - Single auth source for Continue + Open WebUI
@@ -18,10 +26,16 @@ export class AuthTokenServer {
   private clients: Set<WebSocket> = new Set();
   private cachedToken: string | null = null;
   private tokenExpiry: number = 0;
+  private credentialFingerprint = "";
   private static instance: AuthTokenServer | null = null;
+  private readonly getAuthOptions: () => Promise<OpenWebUiAuthOptions>;
 
-  constructor(webuiUrl: string = "http://127.0.0.1:8080") {
-    this.webuiUrl = webuiUrl;
+  /**
+   * @param getAuthOptions - Resolves Open WebUI base URL and credentials (settings + Secret Storage).
+   */
+  constructor(getAuthOptions: () => Promise<OpenWebUiAuthOptions>) {
+    this.getAuthOptions = getAuthOptions;
+    this.webuiUrl = "http://127.0.0.1:8080";
     AuthTokenServer.instance = this;
   }
 
@@ -40,6 +54,13 @@ export class AuthTokenServer {
       return this.cachedToken;
     }
     return null;
+  }
+
+  /** Call after password / settings change so the next request re-signs in. */
+  invalidateTokenCache(): void {
+    this.cachedToken = null;
+    this.tokenExpiry = 0;
+    this.credentialFingerprint = "";
   }
 
   /**
@@ -71,7 +92,13 @@ export class AuthTokenServer {
         try {
           const token = await this.getAuthToken();
           res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ token, email: this.adminEmail }));
+          res.end(
+            JSON.stringify({
+              token,
+              email: this.adminEmail,
+              openWebUiBaseUrl: this.webuiUrl,
+            }),
+          );
         } catch (error) {
           console.error("[AuthTokenServer] Error getting token:", error);
           res.writeHead(500, { "Content-Type": "application/json" });
@@ -272,9 +299,34 @@ export class AuthTokenServer {
    * Get auth token by signing in (with caching for SAB sharing)
    */
   private async getAuthToken(): Promise<string> {
+    const opts = await this.getAuthOptions();
+    const fp = `${opts.baseUrl}|${opts.email}|${opts.password}|${opts.apiKey ?? ""}`;
+    if (fp !== this.credentialFingerprint) {
+      this.invalidateTokenCache();
+      this.credentialFingerprint = fp;
+    }
+
+    this.webuiUrl = opts.baseUrl.replace(/\/$/, "");
+    this.adminEmail = opts.email;
+    this.adminPassword = opts.password;
+
     // Return cached token if still valid (1 hour expiry)
     if (this.cachedToken && Date.now() < this.tokenExpiry) {
       return this.cachedToken;
+    }
+
+    const apiKey = opts.apiKey?.trim();
+    if (apiKey) {
+      this.cachedToken = apiKey;
+      this.tokenExpiry = Date.now() + 3600000;
+      this.broadcastTokenUpdate(apiKey);
+      return apiKey;
+    }
+
+    if (!opts.password?.trim()) {
+      throw new Error(
+        "Open WebUI auth: set `ordinarius.openWebUiApiKey`, or `ordinarius.openWebUiPassword` / **Ordinarius: Set Open WebUI Password**, or sign-in via email+password in settings.",
+      );
     }
 
     const response = await fetch(`${this.webuiUrl}/api/v1/auths/signin`, {
@@ -287,8 +339,9 @@ export class AuthTokenServer {
     });
 
     if (!response.ok) {
+      const body = await response.text();
       throw new Error(
-        `Signin failed: ${response.status} ${await response.text()}`,
+        `Signin failed (${response.status}): ${body.slice(0, 500)}. Check ordinarius.openWebUiBaseUrl / email / password match your Open WebUI account.`,
       );
     }
 

@@ -13,6 +13,7 @@ import {
 import { SharedConfigSchema } from "../config/sharedConfig";
 import { GlobalContextModelSelections } from "../util/GlobalContext";
 
+import type { OrdinariusStreamEnvelope } from "../ordinarius/expertSession";
 import {
   BaseSessionMetadata,
   BrowserSerializedContinueConfig,
@@ -235,6 +236,8 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       completionOptions: LLMFullCompletionOptions;
       title: string;
       messageOptions?: MessageOption;
+      /** Merged into completionOptions.ordinariusEnvelope if completionOptions omits it. */
+      ordinariusEnvelope?: OrdinariusStreamEnvelope;
       legacySlashCommandData?: {
         command: SlashCommandDescWithSource;
         input: string;

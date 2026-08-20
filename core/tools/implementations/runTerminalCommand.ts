@@ -151,6 +151,52 @@ export const runTerminalCommandImpl: ToolImpl = async (args, extras) => {
             }
           }
 
+          if (extras.ide.runCommandWithOutput) {
+            extras.ide.runCommandWithOutput(command, {
+              onPartialOutput: (str) => {
+                terminalOutput += str;
+                if (toolCallId && waitForCompletion) {
+                  updateProcessOutput(toolCallId, terminalOutput);
+                }
+                if (extras.onPartialOutput) {
+                  const status = waitForCompletion
+                    ? ""
+                    : "Command is running in the background...";
+                  extras.onPartialOutput({
+                    toolCallId,
+                    contextItems: [
+                      {
+                        name: "Terminal",
+                        description: "Terminal command output",
+                        content: terminalOutput,
+                        status: status,
+                      },
+                    ],
+                  });
+                }
+              }
+            }).then((out) => {
+              if (waitForCompletion) {
+                resolve([{
+                  name: "Terminal",
+                  description: "Terminal command output",
+                  content: out,
+                  status: "Command completed",
+                }]);
+              }
+            }).catch(reject);
+
+            if (!waitForCompletion) {
+              resolve([{
+                name: "Terminal",
+                description: "Terminal command output",
+                content: "Running natively in VS Code Agent Terminal...",
+                status: "Command is running in the background...",
+              }]);
+            }
+            return;
+          }
+
           // Use spawn with color environment
           const { shell, args } = getShellCommand(command);
           const childProc = childProcess.spawn(shell, args, {

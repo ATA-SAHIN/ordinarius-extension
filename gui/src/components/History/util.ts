@@ -23,21 +23,27 @@ export const groupSessionsByDate = (
 
   const groups: SessionGroup[] = [];
 
-  const todaySessions = sessions.filter(
+  // Group by active status
+  const activeSessions = sessions.filter((session) => (session as any).isActive);
+  const inactiveSessions = sessions.filter((session) => !(session as any).isActive);
+
+  const todaySessions = inactiveSessions.filter(
     (session) => parseDate(session.dateCreated) > yesterday,
   );
-  const weekSessions = sessions.filter((session) => {
+  const weekSessions = inactiveSessions.filter((session) => {
     const date = parseDate(session.dateCreated);
     return date <= yesterday && date > lastWeek;
   });
-  const monthSessions = sessions.filter((session) => {
+  const monthSessions = inactiveSessions.filter((session) => {
     const date = parseDate(session.dateCreated);
     return date <= lastWeek && date > lastMonth;
   });
-  const olderSessions = sessions.filter(
+  const olderSessions = inactiveSessions.filter(
     (session) => parseDate(session.dateCreated) <= lastMonth,
   );
 
+  if (activeSessions.length > 0)
+    groups.push({ label: "Active Tasks", sessions: activeSessions });
   if (todaySessions.length > 0)
     groups.push({ label: "Today", sessions: todaySessions });
   if (weekSessions.length > 0)

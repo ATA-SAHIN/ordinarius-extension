@@ -54,7 +54,7 @@ export const configSlice = createSlice({
         payload: result,
       }: PayloadAction<ConfigResult<BrowserSerializedContinueConfig>>,
     ) => {
-      const { config, errors } = result;
+      const { config, errors } = result || {};
       if (!errors || errors.length === 0) {
         state.configError = undefined;
       } else {

@@ -13,7 +13,11 @@ export function RunTerminalCommand(props: RunTerminalCommandToolCallProps) {
   const isErrored = props.toolCallState.status === "errored";
   const outputItem = isErrored
     ? props.toolCallState.output?.[0] // Get first output item for errors
-    : props.toolCallState.output?.find((item) => item.name === "Terminal");
+    : props.toolCallState.output?.find((item) =>
+        item.name === "Terminal" ||
+        item.name === "Output" ||
+        item.name === "stdout",
+      );
 
   const terminalContent = outputItem?.content || "";
   const statusMessage = outputItem?.status || "";
@@ -33,6 +37,7 @@ export function RunTerminalCommand(props: RunTerminalCommandToolCallProps) {
   return (
     <UnifiedTerminalCommand
       command={props.command}
+      cwd={props.toolCallState?.parsedArgs?.cwd}
       output={terminalContent}
       status={statusType}
       statusMessage={statusMessage}

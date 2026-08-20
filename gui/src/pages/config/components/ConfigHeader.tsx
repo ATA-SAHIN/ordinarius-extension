@@ -11,6 +11,7 @@ interface ConfigHeaderProps {
   className?: string;
   variant?: "default" | "sm";
   showAddButton?: boolean;
+  rightContent?: React.ReactNode;
 }
 
 export function ConfigHeader({
@@ -21,11 +22,12 @@ export function ConfigHeader({
   className = "",
   variant = "default",
   showAddButton = true,
+  rightContent,
 }: ConfigHeaderProps) {
   const isSmall = variant === "sm";
-  const marginBottom = isSmall ? "mb-4" : "mb-6";
-  const titleSize = isSmall ? "text-sm font-semibold" : "text-xl font-semibold";
-  const HeadingTag = isSmall ? "h3" : "h2";
+  const marginBottom = isSmall ? "mb-4" : "mb-8";
+  const titleSize = isSmall ? "text-base font-semibold" : "text-2xl font-bold";
+  const HeadingTag = "div";
 
   return (
     <div
@@ -38,17 +40,20 @@ export function ConfigHeader({
         <HeadingTag className={`my-0 ${titleSize}`}>{title}</HeadingTag>
         {subtext && <p className="text-description mt-1 text-sm">{subtext}</p>}
       </div>
-      {showAddButton && onAddClick && (
-        <ToolTip content={addButtonTooltip}>
-          <Button
-            onClick={onAddClick}
-            variant="icon"
-            size={isSmall ? "sm" : "lg"}
-          >
-            <PlusIcon className={isSmall ? "h-2.5 w-2.5" : "h-3 w-3"} />
-          </Button>
-        </ToolTip>
-      )}
+      <div className="flex items-center gap-2">
+        {rightContent}
+        {showAddButton && onAddClick && (
+          <ToolTip content={addButtonTooltip}>
+            <Button
+              onClick={onAddClick}
+              variant="icon"
+              size={isSmall ? "sm" : "lg"}
+            >
+              <PlusIcon className={isSmall ? "h-2.5 w-2.5" : "h-3 w-3"} />
+            </Button>
+          </ToolTip>
+        )}
+      </div>
     </div>
   );
 }

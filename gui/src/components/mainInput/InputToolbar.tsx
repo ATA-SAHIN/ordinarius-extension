@@ -2,8 +2,9 @@ import {
   AtSymbolIcon,
   LightBulbIcon as LightBulbIconOutline,
   PhotoIcon,
+  ChevronDownIcon,
 } from "@heroicons/react/24/outline";
-import { LightBulbIcon as LightBulbIconSolid } from "@heroicons/react/24/solid";
+import { LightBulbIcon as LightBulbIconSolid, StopIcon, ArrowUpIcon } from "@heroicons/react/24/solid";
 import { InputModifiers } from "core";
 import {
   modelSupportsImages,
@@ -17,6 +18,7 @@ import { selectSelectedChatModel } from "../../redux/slices/configSlice";
 import { setHasReasoningEnabled } from "../../redux/slices/sessionSlice";
 import { setReasoningSetting } from "../../redux/slices/uiSlice";
 import { exitEdit } from "../../redux/thunks/edit";
+import { cancelStream } from "../../redux/thunks/cancelStream";
 import { getMetaKeyLabel, isMetaEquivalentKeyPressed } from "../../util";
 import { ToolTip } from "../gui/Tooltip";
 import ModelSelect from "../modelSelection/ModelSelect";
@@ -25,6 +27,9 @@ import { Button } from "../ui";
 import { useFontSize } from "../ui/font";
 import ContextStatus from "./ContextStatus";
 import HoverItem from "./InputToolbar/HoverItem";
+import AutopilotSelect from "./AutopilotSelect";
+import { LoraSelect } from "./LoraSelect";
+import { BaseModelSelect } from "./BaseModelSelect";
 
 export interface ToolbarOptions {
   hideUseCodebase?: boolean;
@@ -53,6 +58,7 @@ function InputToolbar(props: InputToolbarProps) {
   const defaultModel = useAppSelector(selectSelectedChatModel);
   const useActiveFile = useAppSelector(selectUseActiveFile);
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
+  const isStreaming = useAppSelector((store) => store.session.isStreaming);
   const codeToEdit = useAppSelector((store) => store.editModeState.codeToEdit);
   const hasReasoningEnabled = useAppSelector(
     (store) => store.session.hasReasoningEnabled,
@@ -96,6 +102,25 @@ function InputToolbar(props: InputToolbarProps) {
               <ModelSelect />
             </HoverItem>
           </ToolTip>
+          
+          <ToolTip place="top" content="Select Base Model">
+            <HoverItem className="!p-0">
+              <BaseModelSelect />
+            </HoverItem>
+          </ToolTip>
+
+          <ToolTip place="top" content="Select LoRA Adapter">
+            <HoverItem className="!p-0">
+              <LoraSelect />
+            </HoverItem>
+          </ToolTip>
+          {!isInEdit && (
+            <ToolTip place="top" content="Autopilot Settings">
+              <HoverItem className="!p-0 ml-1">
+                <AutopilotSelect />
+              </HoverItem>
+            </ToolTip>
+          )}
           <div className="xs:flex text-description -mb-1 hidden items-center transition-colors duration-200">
             {props.toolbarOptions?.hideImageUpload ||
               (supportsImages && (
@@ -180,8 +205,8 @@ function InputToolbar(props: InputToolbarProps) {
               <HoverItem
                 className={
                   props.activeKey === "Meta" ||
-                  props.activeKey === "Control" ||
-                  props.activeKey === "Alt"
+                    props.activeKey === "Control" ||
+                    props.activeKey === "Alt"
                     ? "underline"
                     : ""
                 }
@@ -194,11 +219,10 @@ function InputToolbar(props: InputToolbarProps) {
               >
                 <ToolTip
                   place="top-end"
-                  content={`${
-                    useActiveFile
-                      ? "Send Without Active File"
-                      : "Send With Active File"
-                  } (${getMetaKeyLabel()}⏎)`}
+                  content={`${useActiveFile
+                    ? "Send Without Active File"
+                    : "Send With Active File"
+                    } (${getMetaKeyLabel()}⏎)`}
                 >
                   <span>
                     {getMetaKeyLabel()}⏎{" "}
@@ -221,29 +245,40 @@ function InputToolbar(props: InputToolbarProps) {
               </span>
             </HoverItem>
           )}
-          <ToolTip place="top" content="Send (⏎)">
-            <Button
-              variant={props.isMainInput ? "primary" : "secondary"}
-              size="sm"
-              data-testid="submit-input-button"
-              onClick={async (e) => {
-                if (props.onEnter) {
-                  props.onEnter({
-                    useCodebase: false,
-                    noContext: useActiveFile
-                      ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                      : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                  });
-                }
-              }}
-              disabled={isEnterDisabled}
-            >
-              <span className="hidden md:inline">
-                ⏎ {props.toolbarOptions?.enterText ?? "Enter"}
-              </span>
-              <span className="md:hidden">⏎</span>
-            </Button>
-          </ToolTip>
+          {isStreaming ? (
+            <ToolTip place="top" content="Stop">
+              <button
+                data-testid="stop-input-button"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-600/80 text-white shadow-md transition-all duration-300 ease-in-out hover:scale-105 hover:bg-slate-500/90 active:scale-95"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dispatch(cancelStream());
+                }}
+              >
+                <StopIcon className="h-4 w-4" />
+              </button>
+            </ToolTip>
+          ) : (
+            <ToolTip place="top" content={props.toolbarOptions?.enterText ? `${props.toolbarOptions.enterText} (⏎)` : "Send (⏎)"}>
+              <button
+                data-testid="submit-input-button"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-t from-blue-600 to-blue-400 text-white shadow-md transition-all duration-300 ease-in-out hover:scale-105 hover:shadow-lg active:scale-95 disabled:scale-100 disabled:cursor-not-allowed disabled:from-gray-600/30 disabled:to-gray-500/30 disabled:text-white/40 disabled:shadow-none"
+                onClick={async (e) => {
+                  if (props.onEnter) {
+                    props.onEnter({
+                      useCodebase: false,
+                      noContext: useActiveFile
+                        ? isMetaEquivalentKeyPressed(e as any) || e.altKey
+                        : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
+                    });
+                  }
+                }}
+                disabled={isEnterDisabled}
+              >
+                <ArrowUpIcon className="h-5 w-5" />
+              </button>
+            </ToolTip>
+          )}
         </div>
       </div>
     </>

@@ -33,10 +33,24 @@ import {
   renderContextItems,
 } from "core/util/messageContent";
 import { findUriInDirs, getUriPathBasename } from "core/util/uri";
+import type {
+  OrdinariusExecutionMode,
+  OrdinariusExpertId,
+} from "core/ordinarius/expertSession";
+import {
+  DEFAULT_ORDINARIUS_EXECUTION_MODE,
+  DEFAULT_ORDINARIUS_EXPERT,
+  DEFAULT_ORDINARIUS_MULTI_SEQUENCE,
+} from "core/ordinarius/expertSession";
 import { findLastIndex } from "lodash";
 import { v4 as uuidv4 } from "uuid";
 import { type InlineErrorMessageType } from "../../components/mainInput/InlineErrorMessage";
+import {
+  lastContentMark,
+  snapshotNarrationBefore,
+} from "../../pages/gui/ToolCallDiv/narrationTimeline";
 import { toolCallCtxItemToCtxItemWithId } from "../../pages/gui/ToolCallDiv/utils";
+import { classifyToolKind } from "../../util/toolKind";
 import { addToolCallDeltaToState, isEditTool } from "../../util/toolCallState";
 import { RootState } from "../store";
 import { streamResponseThunk } from "../thunks/streamResponse";
@@ -201,6 +215,201 @@ export type ChatHistoryItemWithMessageId = ChatHistoryItem & {
   message: ChatMessage & { id: string };
 };
 
+const ORDINARIUS_TRACE_MAX_ENTRIES = 48;
+
+export type OrdinariusRunTracePhase = "idle" | "running" | "complete" | "error";
+
+export interface OrdinariusPlanStep {
+  step: number;
+  label: string;
+  status: "pending" | "active" | "done" | "skipped";
+}
+
+export interface OrdinariusToolLifecycle {
+  toolId: string;
+  name: string;
+  toolName?: string;
+  phase: "start" | "output" | "end" | "error";
+  startedAt: number;
+  args?: string | Record<string, unknown>;
+  result?: string;
+}
+
+export type OrdinariusExploreStats = {
+  filesRead: number;
+  searches: number;
+  filesEdited: number;
+  /** Unique file paths already counted as read */
+  readPaths: string[];
+  editPaths: string[];
+};
+
+export interface ModeSwitchEntry {
+  fromMode: string;
+  toMode: string;
+  explanation?: string;
+  at: number;
+}
+
+export type OrdinariusRunTraceState = {
+  phase: OrdinariusRunTracePhase;
+  correlationId: string | null;
+  headline: string;
+  entries: { at: number; text: string; type?: string }[];
+  planSteps: OrdinariusPlanStep[];
+  activeTools: Record<string, OrdinariusToolLifecycle>;
+  approvalWaiting: { reason: string } | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  exploreStats: OrdinariusExploreStats;
+  modeSwitches: ModeSwitchEntry[];
+};
+
+const INITIAL_EXPLORE_STATS: OrdinariusExploreStats = {
+  filesRead: 0,
+  searches: 0,
+  filesEdited: 0,
+  readPaths: [],
+  editPaths: [],
+};
+
+const INITIAL_ORDINARIUS_RUN_TRACE: OrdinariusRunTraceState = {
+  phase: "idle",
+  correlationId: null,
+  headline: "",
+  entries: [],
+  planSteps: [],
+  activeTools: {},
+  approvalWaiting: null,
+  startedAt: null,
+  endedAt: null,
+  exploreStats: { ...INITIAL_EXPLORE_STATS },
+  modeSwitches: [],
+};
+
+function parseToolArgs(
+  args?: string | Record<string, unknown>,
+): Record<string, unknown> {
+  if (typeof args === "string") {
+    try {
+      return JSON.parse(args) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  if (args && typeof args === "object") {
+    return args;
+  }
+  return {};
+}
+
+/** Advance seed To-dos (Plan / Apply / Verify) from tool lifecycle. */
+function advanceSeedTodos(
+  steps: OrdinariusPlanStep[],
+  phase: "start" | "end",
+  tool?: {
+    toolName?: string;
+    name?: string;
+    args?: string | Record<string, unknown>;
+  },
+): void {
+  if (!steps.length) {
+    return;
+  }
+  const plan = steps.find((s) => /plan the work/i.test(s.label));
+  const apply = steps.find((s) => /apply changes/i.test(s.label));
+  const verify = steps.find((s) => /verify results/i.test(s.label));
+  if (phase === "start") {
+    if (plan && plan.status === "active") {
+      plan.status = "done";
+    }
+    if (apply && apply.status === "pending") {
+      apply.status = "active";
+    }
+    return;
+  }
+  // phase === "end"
+  const kind = tool ? classifyToolKind(tool) : "other";
+  if (kind === "write" || kind === "other" || kind === "search") {
+    if (plan && plan.status !== "done") {
+      plan.status = "done";
+    }
+    if (apply && apply.status !== "done") {
+      apply.status = "done";
+    }
+    if (verify && verify.status === "pending") {
+      verify.status = "active";
+    }
+  }
+  if (kind === "read") {
+    if (plan && plan.status !== "done") {
+      plan.status = "done";
+    }
+    if (apply && apply.status === "active") {
+      apply.status = "done";
+    }
+    if (verify) {
+      verify.status = "done";
+    } else if (apply && apply.status !== "done") {
+      apply.status = "done";
+    }
+  }
+}
+
+function completeSeedTodos(steps: OrdinariusPlanStep[]): void {
+  for (const s of steps) {
+    if (s.status !== "done") {
+      s.status = "done";
+    }
+  }
+}
+
+function bumpExploreStats(
+  stats: OrdinariusExploreStats,
+  tool: {
+    toolName?: string;
+    name?: string;
+    args?: string | Record<string, unknown>;
+  },
+): OrdinariusExploreStats {
+  const id = String(tool.toolName || tool.name || "").toLowerCase();
+  const args = parseToolArgs(tool.args);
+  const path = String(args.filepath || args.path || args.fileUri || "");
+  const next = {
+    ...stats,
+    readPaths: [...stats.readPaths],
+    editPaths: [...stats.editPaths],
+  };
+  const kind = classifyToolKind(tool);
+  const looksRead = kind === "read";
+  const looksWrite = kind === "write";
+
+  if (kind === "search") {
+    next.searches += 1;
+  } else if (looksRead) {
+    if (path && !next.readPaths.includes(path)) {
+      next.readPaths.push(path);
+      next.filesRead = next.readPaths.length;
+    } else if (!path) {
+      next.filesRead += 1;
+    }
+  } else if (looksWrite) {
+    if (path && !next.editPaths.includes(path)) {
+      next.editPaths.push(path);
+      next.filesEdited = next.editPaths.length;
+    } else if (!path) {
+      next.filesEdited += 1;
+    }
+  } else if (/ide_file_editor|file_editor/.test(id) && path) {
+    // Unknown action but path present — count as read so "Explored" still shows.
+    if (!next.readPaths.includes(path)) {
+      next.readPaths.push(path);
+      next.filesRead = next.readPaths.length;
+    }
+  }
+  return next;
+}
+
 type SessionState = {
   lastSessionId?: string;
   isSessionMetadataLoading: boolean;
@@ -224,6 +433,41 @@ type SessionState = {
   contextPercentage?: number;
   inlineErrorMessage?: InlineErrorMessageType;
   compactionLoading: Record<number, boolean>; // Track compaction loading by message index
+  /** Ordinarius toolbar: SINGLE / MULTI / AUTO (TaskCoordinator modes) */
+  ordinariusExecutionMode: OrdinariusExecutionMode;
+  ordinariusExpert: OrdinariusExpertId;
+  /** Set when execution mode is MULTI; ignored for SINGLE/AUTO */
+  ordinariusMultiSequence: OrdinariusExpertId[] | null;
+  /** Native expert run: structured trace (chat bubble stays clean) */
+  ordinariusRunTrace: OrdinariusRunTraceState;
+  /** Plan Mode: Active plan file path (like Windsurf ~/.windsurf/plans/) */
+  activePlanFile: string | null;
+  /** Plan Mode: Plan content for display */
+  planContent: string | null;
+  /** Plan Mode: Whether plan is ready to implement */
+  planReadyToImplement: boolean;
+  /** Queued Messages: Messages waiting to be sent while agent is streaming */
+  messageQueue: Array<{ content: string; timestamp: number }>;
+  /** Auto-Continue: Track tool call count for automatic continuation */
+  currentToolCallCount: number;
+  /** Auto-Continue: Whether auto-continue is enabled (like Windsurf 20+ tool calls) */
+  autoContinueEnabled: boolean;
+  /** Named Checkpoints: User-created restore points (Windsurf Cascade parity) */
+  checkpoints: Array<{
+    id: string;
+    name: string;
+    historyIndex: number;
+    timestamp: number;
+  }>;
+  /** Cascade Hooks: Event triggers for automation (Windsurf parity) */
+  hooks: Array<{
+    id: string;
+    name: string;
+    event: "onFileChange" | "onTerminalOutput" | "onError" | "onSessionStart" | "onSessionEnd";
+    action: "notify" | "runCommand" | "sendMessage" | "createCheckpoint";
+    config: Record<string, any>;
+    enabled: boolean;
+  }>;
 };
 
 export const INITIAL_SESSION_STATE: SessionState = {
@@ -244,6 +488,18 @@ export const INITIAL_SESSION_STATE: SessionState = {
   lastSessionId: undefined,
   newestToolbarPreviewForInput: {},
   compactionLoading: {},
+  ordinariusExecutionMode: DEFAULT_ORDINARIUS_EXECUTION_MODE,
+  ordinariusExpert: DEFAULT_ORDINARIUS_EXPERT,
+  ordinariusMultiSequence: null,
+  ordinariusRunTrace: { ...INITIAL_ORDINARIUS_RUN_TRACE },
+  activePlanFile: null,
+  planContent: null,
+  planReadyToImplement: false,
+  messageQueue: [],
+  currentToolCallCount: 0,
+  autoContinueEnabled: true,
+  checkpoints: [],
+  hooks: [],
 };
 
 export const sessionSlice = createSlice({
@@ -704,11 +960,21 @@ export const sessionSlice = createSlice({
         if (payload.mode) {
           state.mode = payload.mode;
         }
+        if (payload.agentId) {
+          state.ordinariusExpert = payload.agentId as OrdinariusExpertId;
+        } else {
+          state.ordinariusExpert = DEFAULT_ORDINARIUS_EXPERT;
+        }
       } else {
         state.history = [];
         state.title = NEW_SESSION_TITLE;
         state.id = uuidv4();
+        state.ordinariusExpert = DEFAULT_ORDINARIUS_EXPERT;
       }
+
+      state.ordinariusExecutionMode = DEFAULT_ORDINARIUS_EXECUTION_MODE;
+      state.ordinariusMultiSequence = null;
+      state.ordinariusRunTrace = { ...INITIAL_ORDINARIUS_RUN_TRACE };
     },
     updateSessionTitle: (state, { payload }: PayloadAction<string>) => {
       state.title = payload;
@@ -748,9 +1014,9 @@ export const sessionSlice = createSlice({
       state.allSessionMetadata = state.allSessionMetadata.map((session) =>
         session.sessionId === payload.sessionId
           ? {
-              ...session,
-              ...payload,
-            }
+            ...session,
+            ...payload,
+          }
           : session,
       );
       if (payload.title && payload.sessionId === state.id) {
@@ -785,9 +1051,8 @@ export const sessionSlice = createSlice({
         payload.rangeInFileWithContents.filepath,
       );
 
-      const lineNums = `(${
-        payload.rangeInFileWithContents.range.start.line + 1
-      }-${payload.rangeInFileWithContents.range.end.line + 1})`;
+      const lineNums = `(${payload.rangeInFileWithContents.range.start.line + 1
+        }-${payload.rangeInFileWithContents.range.end.line + 1})`;
 
       contextItems.push({
         name: `${fileName} ${lineNums}`,
@@ -821,6 +1086,7 @@ export const sessionSlice = createSlice({
         applyState.fileContent = payload.fileContent ?? applyState.fileContent;
         applyState.originalFileContent =
           payload.originalFileContent ?? applyState.originalFileContent;
+        applyState.toolCallId = payload.toolCallId ?? applyState.toolCallId;
       }
 
       if (payload.status === "done") {
@@ -963,6 +1229,463 @@ export const sessionSlice = createSlice({
     setMode: (state, action: PayloadAction<MessageModes>) => {
       state.mode = action.payload;
     },
+    recordModeSwitch: (
+      state,
+      action: PayloadAction<{ fromMode: string; toMode: string; explanation?: string }>,
+    ) => {
+      state.ordinariusRunTrace.modeSwitches.push({
+        ...action.payload,
+        at: Date.now(),
+      });
+    },
+    setOrdinariusExecutionMode: (
+      state,
+      action: PayloadAction<OrdinariusExecutionMode>,
+    ) => {
+      const m = action.payload;
+      state.ordinariusExecutionMode = m;
+      if (
+        m === "MULTI" &&
+        (!state.ordinariusMultiSequence ||
+          state.ordinariusMultiSequence.length === 0)
+      ) {
+        state.ordinariusMultiSequence = [...DEFAULT_ORDINARIUS_MULTI_SEQUENCE];
+      }
+      if (m === "SINGLE" || m === "AUTO") {
+        state.ordinariusMultiSequence = null;
+      }
+    },
+    setOrdinariusExpert: (
+      state,
+      action: PayloadAction<OrdinariusExpertId>,
+    ) => {
+      state.ordinariusExpert = action.payload;
+    },
+    setOrdinariusMultiSequence: (
+      state,
+      action: PayloadAction<OrdinariusExpertId[]>,
+    ) => {
+      state.ordinariusMultiSequence = action.payload;
+    },
+    ordinariusRunTraceBegin: (
+      state,
+      action: PayloadAction<{ correlationId: string }>,
+    ) => {
+      // No fake seed checklist — Cursor shows To-dos only after update_plan.
+      state.ordinariusRunTrace = {
+        phase: "running",
+        correlationId: action.payload.correlationId,
+        headline: "",
+        entries: [],
+        planSteps: [],
+        activeTools: {},
+        approvalWaiting: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        exploreStats: { ...INITIAL_EXPLORE_STATS, readPaths: [], editPaths: [] },
+        modeSwitches: [],
+      };
+    },
+    ordinariusRunTraceAppend: (
+      state,
+      action: PayloadAction<{ correlationId: string; event: any }>,
+    ) => {
+      const t = state.ordinariusRunTrace;
+      if (t.phase !== "running") {
+        return;
+      }
+      // Auto-adopt the incoming correlation ID if it differs from the initial one.
+      // This handles the race condition where streamNormalInput sets traceBegin
+      // with session.id but the viewPane sends events with a different
+      // sessionCorrelationId from the gateway envelope.
+      if (t.correlationId && t.correlationId !== action.payload.correlationId) {
+        t.correlationId = action.payload.correlationId;
+      }
+      const ev = action.payload.event;
+      if (!ev) return;
+
+      if (ev.type === "plan.step") {
+        const existing = t.planSteps.findIndex((s: any) => s.step === ev.step);
+        if (existing >= 0) {
+          t.planSteps[existing] = ev;
+        } else {
+          t.planSteps.push(ev);
+        }
+      } else if (ev.type === "plan.update") {
+        // Windsurf-style: the gateway forwards the full plan as a list of step
+        // strings. Each string may carry an inline status marker, e.g.
+        //   "[x] Foo"  / "✓ Foo"  -> done
+        //   "[~] Bar"  / "→ Bar"  -> active
+        //   "[ ] Baz"  / "- Baz"  -> pending
+        // We parse the marker, strip it from the label, and rebuild the plan.
+        // Completed steps are preserved across updates (monotonic) so a later
+        // marker-less update never "un-checks" finished work.
+        const incoming: string[] = Array.isArray(ev.steps) ? ev.steps : [];
+        const DONE_RE = /^\s*(?:- \[[xX]\]|\[\s*[xX✓✔]\s*\]|[✓✔☑])\s*/;
+        const ACTIVE_RE = /^\s*(?:- \[[~*>]\]|\[\s*[~*>]\s*\]|[→▶])\s*/;
+        const PENDING_RE = /^\s*(?:- \[ \]|\[\s*\]|[☐•])\s*/;
+        const prevByLabel = new Map<string, OrdinariusPlanStep["status"]>();
+        t.planSteps.forEach((s) => prevByLabel.set(s.label, s.status));
+        t.planSteps = incoming.map((raw, i): OrdinariusPlanStep => {
+          const text = String(raw ?? "").trim();
+          let status: OrdinariusPlanStep["status"] = "pending";
+          let label = text;
+          if (DONE_RE.test(text)) {
+            status = "done";
+            label = text.replace(DONE_RE, "");
+          } else if (ACTIVE_RE.test(text)) {
+            status = "active";
+            label = text.replace(ACTIVE_RE, "");
+          } else if (PENDING_RE.test(text)) {
+            status = "pending";
+            label = text.replace(PENDING_RE, "");
+          }
+          label = label.trim() || text;
+          // Monotonic completion: never downgrade a step that was already done.
+          if (status !== "done" && prevByLabel.get(label) === "done") {
+            status = "done";
+          }
+          return { step: i + 1, label, status };
+        });
+        if (ev.title && typeof ev.title === "string") {
+          const tTitle = ev.title.trim();
+          const expl =
+            typeof ev.explanation === "string" ? ev.explanation.trim() : "";
+          // Prefer real plan name; never keep generic "To-dos" if explanation exists.
+          if (tTitle && !/^to-?dos$/i.test(tTitle)) {
+            t.headline = tTitle;
+          } else if (expl) {
+            t.headline = expl;
+          } else if (tTitle) {
+            t.headline = tTitle;
+          }
+        } else if (
+          typeof ev.explanation === "string" &&
+          ev.explanation.trim()
+        ) {
+          t.headline = ev.explanation.trim();
+        }
+      } else if (ev.type === "tool.lifecycle") {
+        if (ev.phase === "start") {
+          t.activeTools[ev.toolId] = { ...ev, startedAt: Date.now() };
+
+          advanceSeedTodos(t.planSteps, "start", ev);
+
+          // === CASCADE NATIVE TOOL INJECTION ===
+          // Always attach to the latest *assistant* turn — never create a new
+          // assistant after a tool-role message, or Cursor stack mounts below
+          // earlier tool cards (Read above Thought).
+          let lastAssistant: (typeof state.history)[number] | undefined;
+          for (let hi = state.history.length - 1; hi >= 0; hi--) {
+            if (state.history[hi].message.role === "assistant") {
+              lastAssistant = state.history[hi];
+              break;
+            }
+          }
+          if (!lastAssistant) {
+            // Backend may buffer text deltas; force an assistant so ToolCallDiv can mount.
+            const newAssistantMsg = {
+              message: { id: `ast-${Date.now()}`, role: "assistant", content: "" },
+              contextItems: [],
+              toolCallStates: [],
+            } as any;
+            state.history.push(newAssistantMsg);
+            lastAssistant = state.history.at(-1);
+          }
+
+          if (lastAssistant && lastAssistant.message.role === "assistant") {
+            const exists = lastAssistant.toolCallStates?.some((s: any) => s.toolCallId === ev.toolId);
+            if (!exists) {
+              // Parse args for FunctionSpecificToolCallDiv components
+              let parsed: any = {};
+              try {
+                parsed = typeof ev.args === "string" ? JSON.parse(ev.args) : (ev.args || {});
+              } catch { parsed = {}; }
+
+              // Windsurf: freeze NL that arrived since the previous tool bookmark.
+              const fullContent = renderChatMessage(lastAssistant.message);
+              const prevMark = lastContentMark(
+                (lastAssistant.toolCallStates || []) as {
+                  toolCallId: string;
+                  contentMark?: number;
+                }[],
+              );
+              const narrationBefore = snapshotNarrationBefore(
+                fullContent,
+                prevMark,
+              );
+              const contentMark = fullContent.length;
+
+              const mockToolCall = {
+                id: ev.toolId,
+                type: "function" as const,
+                function: {
+                  name: ev.toolName || ev.name || "ide_backend_orchestrator",
+                  arguments: typeof ev.args === "string" ? ev.args : JSON.stringify(ev.args || {}),
+                }
+              };
+              const mockState = {
+                status: "calling" as const,
+                toolCall: mockToolCall,
+                toolCallId: ev.toolId,
+                parsedArgs: parsed,
+                processedArgs: {
+                  ...parsed,
+                  // Diff cards: prior body + proposed body (Cascade write / find-replace)
+                  editingFileContents:
+                    parsed.originalContent ??
+                    parsed.originalFileContent ??
+                    parsed.old_string ??
+                    "",
+                  newFileContents:
+                    parsed.new_string ??
+                    parsed.contents ??
+                    parsed.content ??
+                    "",
+                  fileUri: parsed.filepath || parsed.path || "",
+                  filepath: parsed.filepath || parsed.path || "",
+                },
+                narrationBefore,
+                contentMark,
+              } as any;
+
+              if (!lastAssistant.toolCallStates) lastAssistant.toolCallStates = [];
+              lastAssistant.toolCallStates.push(mockState);
+
+              if (!(lastAssistant.message as any).toolCalls) {
+                (lastAssistant.message as any).toolCalls = [];
+              }
+              (lastAssistant.message as any).toolCalls.push(mockToolCall);
+            }
+          }
+        } else if (t.activeTools[ev.toolId]) {
+          t.activeTools[ev.toolId].phase = ev.phase;
+          // Merge late args/toolName if provided on end
+          if (ev.toolName) {
+            t.activeTools[ev.toolId].toolName = ev.toolName;
+          }
+          if (ev.args !== undefined) {
+            t.activeTools[ev.toolId].args = ev.args;
+          }
+
+          if (ev.phase === "end" || ev.phase === "error") {
+            const tool = t.activeTools[ev.toolId];
+            t.exploreStats = bumpExploreStats(t.exploreStats || { ...INITIAL_EXPLORE_STATS, readPaths: [], editPaths: [] }, tool);
+            if (ev.phase === "end") {
+              advanceSeedTodos(t.planSteps, "end", tool);
+            }
+          }
+
+          // === LIVE STDOUT (command_output → tool.lifecycle phase:output) ===
+          if (ev.phase === "output" && ev.result) {
+            for (let hi = state.history.length - 1; hi >= 0; hi--) {
+              const item = state.history[hi];
+              const stateObj = item.toolCallStates?.find(
+                (s: any) => s.toolCallId === ev.toolId,
+              );
+              if (!stateObj) {
+                continue;
+              }
+              const chunk = String(ev.result);
+              if (!stateObj.output || stateObj.output.length === 0) {
+                stateObj.output = [
+                  {
+                    content: chunk,
+                    name: "Terminal",
+                    description: "Live Output",
+                    id: { providerTitle: "tool", itemId: ev.toolId },
+                  } as any,
+                ];
+              } else {
+                const term =
+                  stateObj.output.find(
+                    (o: any) =>
+                      o.name === "Terminal" ||
+                      o.name === "Output" ||
+                      o.name === "stdout",
+                  ) || stateObj.output[0];
+                term.name = "Terminal";
+                term.content = (term.content || "") + chunk;
+              }
+              break;
+            }
+          }
+
+          // === CASCADE NATIVE TOOL RESOLUTION ===
+          if (ev.phase === "end" || ev.phase === "error") {
+            // Search all assistants — tool messages may sit after the owner turn.
+            let stateObj: any;
+            for (let hi = state.history.length - 1; hi >= 0; hi--) {
+              const item = state.history[hi];
+              if (item.message.role !== "assistant" || !item.toolCallStates) {
+                continue;
+              }
+              stateObj = item.toolCallStates.find(
+                (s: any) => s.toolCallId === ev.toolId,
+              );
+              if (stateObj) break;
+            }
+            if (stateObj) {
+              stateObj.status = ev.phase === "end" ? "done" : "errored";
+              if (ev.result) {
+                const toolName = String(
+                  stateObj.toolCall?.function?.name || ev.toolName || "",
+                );
+                const isTerminal =
+                  /terminal|run_terminal|ide_terminal|bash|shell/i.test(
+                    toolName,
+                  );
+                const outName = isTerminal ? "Terminal" : "Output";
+                if (!stateObj.output || stateObj.output.length === 0) {
+                  stateObj.output = [{
+                    content: String(ev.result),
+                    name: outName,
+                    description: "Backend Result",
+                    id: { providerTitle: "tool", itemId: ev.toolId }
+                  } as any];
+                } else if (isTerminal) {
+                  const term =
+                    stateObj.output.find(
+                      (o: any) =>
+                        o.name === "Terminal" ||
+                        o.name === "Output" ||
+                        o.name === "stdout",
+                    ) || stateObj.output[0];
+                  term.name = "Terminal";
+                  const endText = String(ev.result);
+                  if (endText.length >= String(term.content || "").length) {
+                    term.content = endText;
+                  }
+                }
+
+                if (!state.history.some(
+                  (h) =>
+                    h.message.role === "tool" &&
+                    (h.message as any).toolCallId === ev.toolId,
+                )) {
+                  state.history.push({
+                    message: {
+                      id: String(Date.now()),
+                      role: "tool",
+                      content: String(ev.result),
+                      toolCallId: ev.toolId
+                    },
+                    contextItems: stateObj.output,
+                  } as any);
+                }
+              }
+            }
+          }
+        }
+      } else if (ev.type === "mode.switch") {
+        const fromMode = ev.fromMode || state.mode;
+        const toMode = ev.toMode || ev.mode || "agent";
+        if (fromMode !== toMode) {
+          t.modeSwitches.push({
+            fromMode: String(fromMode),
+            toMode: String(toMode),
+            explanation: ev.explanation,
+            at: Date.now(),
+          });
+          state.mode = toMode;
+        }
+      } else if (ev.type === "code.diff_preview") {
+        const fp = (ev as any).filepath || "";
+        const summary = (ev as any).summary || "Diff preview";
+        t.entries.push({
+          at: Date.now(),
+          text: fp ? `${summary}: ${fp}` : summary,
+          type: "code.diff_preview",
+        });
+        if (t.entries.length > ORDINARIUS_TRACE_MAX_ENTRIES) {
+          t.entries.splice(0, t.entries.length - ORDINARIUS_TRACE_MAX_ENTRIES);
+        }
+        if (t.planSteps.length === 0 && !t.headline) {
+          t.headline = summary;
+        }
+        if (fp) {
+          // Soft apply-state so Review strip can surface the file while patch streams
+          const streamId = `diff-preview-${fp}`;
+          const existing = state.codeBlockApplyStates.states.find(
+            (s) => s.streamId === streamId,
+          );
+          if (!existing) {
+            state.codeBlockApplyStates.states.push({
+              streamId,
+              filepath: fp,
+              status: "streaming",
+              numDiffs: 1,
+            });
+          } else if (existing.status !== "done") {
+            existing.status = "streaming";
+            existing.filepath = fp;
+          }
+        }
+      } else if (ev.type === "system.approval_waiting") {
+        t.approvalWaiting = { reason: ev.reason };
+      } else if (ev.type === "orchestration.log" || ev.type === "model.text_delta") {
+        const line = (ev.message || ev.delta || "").trim();
+        if (line) {
+          t.entries.push({ at: Date.now(), text: line, type: ev.type });
+          if (t.entries.length > ORDINARIUS_TRACE_MAX_ENTRIES) {
+            t.entries.splice(0, t.entries.length - ORDINARIUS_TRACE_MAX_ENTRIES);
+          }
+          // Never clobber Cursor Build title once plan.update set real steps.
+          if (t.planSteps.length === 0 && !t.headline) {
+            t.headline = line.length > 120 ? `${line.slice(0, 117)}…` : line;
+          }
+        }
+      }
+    },
+    ordinariusRunTraceFinish: (
+      state,
+      action: PayloadAction<{ correlationId: string; ok: boolean }>,
+    ) => {
+      const t = state.ordinariusRunTrace;
+      if (t.correlationId !== action.payload.correlationId) {
+        return;
+      }
+      t.phase = action.payload.ok ? "complete" : "error";
+      t.endedAt = Date.now();
+
+      // ═══ Resolve dangling spinners ═══
+      // A tool card stays in the "calling" state forever if its `end` event
+      // never arrived (or arrived with a mismatched toolId). On run completion
+      // NOTHING should still be spinning, so force-resolve any leftover active
+      // tools and any unresolved toolCallStates in the assistant turns.
+      // exploreStats / planSteps stay — Cursor "Explored…" + To-dos persist.
+      const leftoverDone = action.payload.ok ? "done" : "errored";
+      for (const id of Object.keys(t.activeTools)) {
+        const tool = t.activeTools[id];
+        if (tool.phase === "start" || tool.phase === "output") {
+          tool.phase = action.payload.ok ? "end" : "error";
+          t.exploreStats = bumpExploreStats(
+            t.exploreStats || {
+              ...INITIAL_EXPLORE_STATS,
+              readPaths: [],
+              editPaths: [],
+            },
+            tool,
+          );
+        }
+      }
+      t.activeTools = {};
+      for (const item of state.history) {
+        if (item.message.role !== "assistant" || !item.toolCallStates) { continue; }
+        for (const s of item.toolCallStates as any[]) {
+          if (s.status === "calling" || s.status === "generating") {
+            s.status = leftoverDone;
+          }
+        }
+      }
+      // Seed checklist: successful run → all steps done (Accept is separate).
+      if (action.payload.ok && t.planSteps.length) {
+        completeSeedTodos(t.planSteps);
+      }
+    },
+    ordinariusRunTraceDismiss: (state) => {
+      state.ordinariusRunTrace = { ...INITIAL_ORDINARIUS_RUN_TRACE };
+    },
     setIsInEdit: (state, action: PayloadAction<boolean>) => {
       state.isInEdit = action.payload;
     },
@@ -1004,6 +1727,87 @@ export const sessionSlice = createSlice({
     setContextPercentage: (state, action: PayloadAction<number>) => {
       state.contextPercentage = action.payload;
     },
+    // Plan Mode actions (Windsurf Cascade parity)
+    setActivePlanFile: (state, action: PayloadAction<string | null>) => {
+      state.activePlanFile = action.payload;
+    },
+    setPlanContent: (state, action: PayloadAction<string | null>) => {
+      state.planContent = action.payload;
+    },
+    setPlanReadyToImplement: (state, action: PayloadAction<boolean>) => {
+      state.planReadyToImplement = action.payload;
+    },
+    clearPlanState: (state) => {
+      state.activePlanFile = null;
+      state.planContent = null;
+      state.planReadyToImplement = false;
+    },
+    // Queued Messages actions (Windsurf Cascade parity)
+    enqueueMessage: (state, action: PayloadAction<string>) => {
+      state.messageQueue.push({
+        content: action.payload,
+        timestamp: Date.now(),
+      });
+    },
+    dequeueMessage: (state) => {
+      state.messageQueue.shift();
+    },
+    clearMessageQueue: (state) => {
+      state.messageQueue = [];
+    },
+    // Auto-Continue actions (Windsurf Cascade parity - 20+ tool calls)
+    incrementToolCallCount: (state) => {
+      state.currentToolCallCount += 1;
+    },
+    resetToolCallCount: (state) => {
+      state.currentToolCallCount = 0;
+    },
+    setAutoContinueEnabled: (state, action: PayloadAction<boolean>) => {
+      state.autoContinueEnabled = action.payload;
+    },
+    // Named Checkpoints actions (Windsurf Cascade parity)
+    createCheckpoint: (state, action: PayloadAction<{ name: string }>) => {
+      state.checkpoints.push({
+        id: uuidv4(),
+        name: action.payload.name,
+        historyIndex: state.history.length - 1,
+        timestamp: Date.now(),
+      });
+    },
+    deleteCheckpoint: (state, action: PayloadAction<string>) => {
+      state.checkpoints = state.checkpoints.filter(cp => cp.id !== action.payload);
+    },
+    revertToCheckpoint: (state, action: PayloadAction<string>) => {
+      const checkpoint = state.checkpoints.find(cp => cp.id === action.payload);
+      if (checkpoint && checkpoint.historyIndex < state.history.length) {
+        state.history = state.history.slice(0, checkpoint.historyIndex + 1);
+        // Remove checkpoints after this one
+        state.checkpoints = state.checkpoints.filter(
+          cp => cp.historyIndex <= checkpoint.historyIndex
+        );
+      }
+    },
+    clearCheckpoints: (state) => {
+      state.checkpoints = [];
+    },
+    // Cascade Hooks actions (Windsurf parity)
+    addHook: (state, action: PayloadAction<SessionState["hooks"][0]>) => {
+      state.hooks.push(action.payload);
+    },
+    updateHook: (state, action: PayloadAction<{ id: string; updates: Partial<SessionState["hooks"][0]> }>) => {
+      const { id, updates } = action.payload;
+      state.hooks = state.hooks.map(hook => 
+        hook.id === id ? { ...hook, ...updates } : hook
+      );
+    },
+    deleteHook: (state, action: PayloadAction<string>) => {
+      state.hooks = state.hooks.filter(hook => hook.id !== action.payload);
+    },
+    toggleHook: (state, action: PayloadAction<string>) => {
+      state.hooks = state.hooks.map(hook =>
+        hook.id === action.payload ? { ...hook, enabled: !hook.enabled } : hook
+      );
+    },
   },
   selectors: {
     selectIsGatheringContext: (state) => {
@@ -1022,9 +1826,9 @@ function addPassthroughCases(
 ) {
   thunks.forEach((thunk) => {
     builder
-      .addCase(thunk.fulfilled, (_state, _action) => {})
-      .addCase(thunk.rejected, (_state, _action) => {})
-      .addCase(thunk.pending, (_state, _action) => {});
+      .addCase(thunk.fulfilled, (_state, _action) => { })
+      .addCase(thunk.rejected, (_state, _action) => { })
+      .addCase(thunk.pending, (_state, _action) => { });
   });
 }
 
@@ -1081,6 +1885,14 @@ export const {
   updateToolCallOutput,
   setProcessedToolCallArgs,
   setMode,
+  recordModeSwitch,
+  setOrdinariusExecutionMode,
+  setOrdinariusExpert,
+  setOrdinariusMultiSequence,
+  ordinariusRunTraceBegin,
+  ordinariusRunTraceAppend,
+  ordinariusRunTraceFinish,
+  ordinariusRunTraceDismiss,
   setIsSessionMetadataLoading,
   setAllSessionMetadata,
   addSessionMetadata,
@@ -1093,6 +1905,24 @@ export const {
   setIsPruned,
   setContextPercentage,
   setCompactionLoading,
+  setActivePlanFile,
+  setPlanContent,
+  setPlanReadyToImplement,
+  clearPlanState,
+  enqueueMessage,
+  dequeueMessage,
+  clearMessageQueue,
+  incrementToolCallCount,
+  resetToolCallCount,
+  setAutoContinueEnabled,
+  createCheckpoint,
+  deleteCheckpoint,
+  revertToCheckpoint,
+  clearCheckpoints,
+  addHook,
+  updateHook,
+  deleteHook,
+  toggleHook,
 } = sessionSlice.actions;
 
 export const { selectIsGatheringContext } = sessionSlice.selectors;

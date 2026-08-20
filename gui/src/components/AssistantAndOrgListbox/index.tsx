@@ -53,7 +53,7 @@ export function AssistantAndOrgListbox({
   const configLoading = useAppSelector((store) => store.config.loading);
   const tinyFont = useFontSize(-4);
   const shouldRenderOrgInfo =
-    session && organizations.length > 1 && !isOnPremSession(session);
+    session && organizations?.length > 1 && !isOnPremSession(session);
 
   function close() {
     // Close the listbox by clicking outside or programmatically

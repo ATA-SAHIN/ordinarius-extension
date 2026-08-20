@@ -1,14 +1,16 @@
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
 import { LLMFullCompletionOptions, ModelDescription } from "core";
+
 import { getRuleId } from "core/llm/rules/getSystemMessageWithRules";
 import { ToCoreProtocol } from "core/protocol";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
 import { selectActiveTools } from "../selectors/selectActiveTools";
 import { selectSelectedChatModel } from "../slices/configSlice";
 import {
-  abortStream,
   addPromptCompletionPair,
   errorToolCall,
+  ordinariusRunTraceBegin,
+  ordinariusRunTraceFinish,
   setActive,
   setAppliedRulesAtIndex,
   setContextPercentage,
@@ -19,6 +21,7 @@ import {
   streamUpdate,
 } from "../slices/sessionSlice";
 import { ThunkApiType } from "../store";
+import { buildOrdinariusStreamEnvelope } from "../../ordinarius/buildOrdinariusStreamEnvelope";
 import { constructMessages } from "../util/constructMessages";
 
 import { modelSupportsNativeTools } from "core/llm/toolSupport";
@@ -35,6 +38,7 @@ import { callToolById } from "./callToolById";
 import { evaluateToolPolicies } from "./evaluateToolPolicies";
 import { preprocessToolCalls } from "./preprocessToolCallArgs";
 import { streamResponseAfterToolCall } from "./streamResponseAfterToolCall";
+import { savePlanToFile } from "./savePlanToFile";
 
 /**
  * Builds completion options with reasoning configuration based on session state and model capabilities.
@@ -68,6 +72,8 @@ function buildReasoningCompletionOptions(
   return reasoningOptions;
 }
 
+
+
 export const streamNormalInput = createAsyncThunk<
   void,
   {
@@ -87,6 +93,7 @@ export const streamNormalInput = createAsyncThunk<
       throw new Error(message);
     }
     const state = getState();
+
     const selectedChatModel = selectSelectedChatModel(state);
 
     if (!selectedChatModel) {
@@ -96,18 +103,35 @@ export const streamNormalInput = createAsyncThunk<
     // Get tools and filter them based on the selected model
     const activeTools = selectActiveTools(state);
 
+    // Detect OpenClaw Cascade mode: when the model routes through OpenClaw's
+    // server-side ReAct loop, we must NOT inject frontend tool definitions.
+    // OpenClaw handles tool execution autonomously on the backend.
+    const isLocalGateway = selectedChatModel.apiBase?.includes('11434') || selectedChatModel.apiBase?.includes('2352');
+    const isOpenClawCascade = isLocalGateway
+      || selectedChatModel.title?.toLowerCase().includes('openclaw')
+      || selectedChatModel.title?.toLowerCase().includes('coder')
+      || selectedChatModel.title?.toLowerCase().includes('librarian')
+      || selectedChatModel.title?.toLowerCase().includes('ra')
+      || selectedChatModel.title?.toLowerCase().includes('dev')
+      || selectedChatModel.provider?.toLowerCase().includes('openclaw');
+
+    console.log(`[DIAG streamNormalInput] Cascade detection: title="${selectedChatModel.title}" provider="${selectedChatModel.provider}" isOpenClawCascade=${isOpenClawCascade}`);
+
     // Use the centralized selector to determine if system message tools should be used
-    const useNativeTools = state.config.config.experimental
-      ?.onlyUseSystemMessageTools
-      ? false
-      : modelSupportsNativeTools(selectedChatModel);
-    const systemToolsFramework = !useNativeTools
+    const useNativeTools = isOpenClawCascade
+      ? false  // OpenClaw handles tools server-side
+      : (state.config.config.experimental
+        ?.onlyUseSystemMessageTools
+        ? false
+        : modelSupportsNativeTools(selectedChatModel));
+    const systemToolsFramework = (!useNativeTools && !isOpenClawCascade)
       ? new SystemMessageToolCodeblocksFramework()
       : undefined;
+    console.log(`[DIAG streamNormalInput] useNativeTools=${useNativeTools} systemToolsFramework=${!!systemToolsFramework}`);
 
     // Construct completion options
     let completionOptions: LLMFullCompletionOptions = {};
-    if (useNativeTools && activeTools.length > 0) {
+    if (useNativeTools && activeTools.length > 0 && !isOpenClawCascade) {
       completionOptions = {
         tools: activeTools,
       };
@@ -126,22 +150,35 @@ export const streamNormalInput = createAsyncThunk<
       activeTools,
     );
 
-    const systemMessage = systemToolsFramework
+    const systemMessage = (systemToolsFramework && !isOpenClawCascade)
       ? addSystemMessageToolsToSystemMessage(
-          systemToolsFramework,
-          baseSystemMessage,
-          activeTools,
-        )
+        systemToolsFramework,
+        baseSystemMessage,
+        activeTools,
+      )
       : baseSystemMessage;
 
+    // Only inject IDE surface context for non-OpenClaw models.
+    // OpenClaw's Coder agent has its own strict system prompt on the backend.
+    const ideContextMessage = isOpenClawCascade
+      ? ''
+      : `CRITICAL: You are connected to an IDE surface context (Ordinarius VS Code). NEVER output raw file text in markdown blocks in the chat.
+1. For file operations (read, write, edit, apply_patch): you MUST use the \`ide_file_editor\` tool. \`ide_file_editor\` streams diffs directly to the user's active editor natively.
+2. For terminal commands: you MUST use \`ide_terminal_execute\` instead of \`exec\`. This allows native IDE terminal streaming visibility.
+3. For workspace context, you MUST use the native context providers (\`ide_get_problems\`, \`ide_get_diff\`, \`ide_get_open_files\`, \`ide_get_terminal_contents\`) to autonomously inspect the workspace state instead of asking the human.`;
+
+    const finalSystemMessage = isOpenClawCascade
+      ? systemMessage  // Pure system message, no IDE tool injection
+      : systemMessage + "\n\n" + ideContextMessage;
+
     const withoutMessageIds = state.session.history.map((item) => {
-      const { id, ...messageWithoutId } = item.message;
+      const { id: _id, ...messageWithoutId } = item.message;
       return { ...item, message: messageWithoutId };
     });
 
     const { messages, appliedRules, appliedRuleIndex } = constructMessages(
       withoutMessageIds,
-      systemMessage,
+      finalSystemMessage,
       state.config.config.rules,
       state.ui.ruleSettings,
       systemToolsFramework,
@@ -180,12 +217,45 @@ export const streamNormalInput = createAsyncThunk<
     dispatch(setIsPruned(didPrune));
     dispatch(setContextPercentage(contextPercentage));
 
+    // Build envelope and override expert with selectedChatModel.title for OpenClaw agent sync
+    const baseEnvelope = buildOrdinariusStreamEnvelope(state.session);
+    const streamCompletionOptions = {
+      ...completionOptions,
+      ordinariusEnvelope: {
+        ...baseEnvelope,
+        expert: selectedChatModel.title || baseEnvelope.expert,
+      },
+    };
+
     const start = Date.now();
     const streamAborter = state.session.streamAborter;
+
+    // Cascade UX: Initialize the native trace UI panel for this run
+    // Must trigger for ALL modes (plan, agent, chat) since backend tools execute in all modes
+    if (depth === 0) {
+      dispatch(ordinariusRunTraceBegin({ correlationId: state.session.id || "session-unknown" }));
+    }
+
+    // Ensures the run-trace panel never gets stuck in the "running" state.
+    // The OpenClaw Cascade path can finalize the stream externally (isStreaming
+    // flips to false) before the post-stream tool-handling code runs, causing
+    // the early returns below to skip the normal finish dispatch. Calling this
+    // before any such early return guarantees the trace resolves.
+    const finishTraceIfTop = (ok: boolean) => {
+      if (depth === 0) {
+        dispatch(
+          ordinariusRunTraceFinish({
+            correlationId: state.session.id || "session-unknown",
+            ok,
+          }),
+        );
+      }
+    };
+
     try {
       let gen = extra.ideMessenger.llmStreamChat(
         {
-          completionOptions,
+          completionOptions: streamCompletionOptions,
           title: selectedChatModel.title,
           messages: compiledChatMessages,
           legacySlashCommandData,
@@ -203,8 +273,11 @@ export const streamNormalInput = createAsyncThunk<
 
       let next = await gen.next();
       while (!next.done) {
+        // Soft-heal / host finish call setInactive() to clear "Generating".
+        // That must NOT gateway-abort: abortStream() → post("abort") → chat.abort
+        // kills R1 mid-tool (empty reply / truncated run). User Stop uses
+        // cancelStream → abortStream explicitly.
         if (!getState().session.isStreaming) {
-          dispatch(abortStream());
           break;
         }
 
@@ -273,14 +346,21 @@ export const streamNormalInput = createAsyncThunk<
           );
         }
       } else {
+        if (state.session.mode === "agent" || state.ui.isAutopilotEnabled) {
+          dispatch(ordinariusRunTraceFinish({ correlationId: state.session.id || "session-unknown", ok: false }));
+        }
         throw e;
       }
+    } finally {
+      // ONLY finish the trace here if we are not going to process tools or loop further
+      // (Actually, we should remove the 'finally' trace finish and handle it at the very end of the thunk)
     }
 
     // Tool call sequence:
     // 1. Mark generating tool calls as generated
     const state1 = getState();
     if (streamAborter.signal.aborted || !state1.session.isStreaming) {
+      finishTraceIfTop(!streamAborter.signal.aborted);
       return;
     }
     const originalToolCalls = selectCurrentToolCalls(state1);
@@ -299,6 +379,7 @@ export const streamNormalInput = createAsyncThunk<
     // 2. Pre-process args to catch invalid args before checking policies
     const state2 = getState();
     if (streamAborter.signal.aborted || !state2.session.isStreaming) {
+      finishTraceIfTop(!streamAborter.signal.aborted);
       return;
     }
     const generatedCalls2 = selectPendingToolCalls(state2);
@@ -307,6 +388,7 @@ export const streamNormalInput = createAsyncThunk<
     // 3. Security check: evaluate updated policies based on args
     const state3 = getState();
     if (streamAborter.signal.aborted || !state3.session.isStreaming) {
+      finishTraceIfTop(!streamAborter.signal.aborted);
       return;
     }
     const generatedCalls3 = selectPendingToolCalls(state3);
@@ -327,7 +409,46 @@ export const streamNormalInput = createAsyncThunk<
 
     // 4. Execute remaining tool calls
     if (originalToolCalls.length === 0) {
-      dispatch(setInactive());
+      const isAutopilotEnabled = state3.ui.isAutopilotEnabled;
+      const historyLength = state3.session.history.length;
+      const lastMessage = historyLength > 0 ? state3.session.history[historyLength - 1] : null;
+      const assistantResponseRaw = lastMessage?.message?.content || "";
+      const assistantResponse = typeof assistantResponseRaw === "string" 
+        ? assistantResponseRaw 
+        : assistantResponseRaw.map((p: any) => p.type === "text" ? p.text : "").join("");
+      
+      const isTaskComplete = assistantResponse.includes("TASK_COMPLETE") || assistantResponse.includes("[TASK_COMPLETE]");
+      
+      if (isAutopilotEnabled && !isTaskComplete && depth < 15) {
+        // In agent mode with OpenClaw backend, tools are handled by IDE natively.
+        // GUI never sees tool calls, so we must NOT auto-loop.
+        const isNativeOpenClawAgent = state3.session.mode === "agent";
+        if (isNativeOpenClawAgent) {
+          console.log(`[streamNormalInput] Native OpenClaw agent mode — stopping auto-loop at depth=${depth}`);
+          dispatch(setInactive());
+          dispatch(ordinariusRunTraceFinish({ correlationId: state3.session.id || "session-unknown", ok: true }));
+          return;
+        }
+        // Automatically continue
+        dispatch(
+          streamUpdate([
+            {
+              role: "user",
+              content: "Autopilot: Please continue with the next step of the task. If the task is completely finished or you require user input, please state 'TASK_COMPLETE'.",
+            },
+          ])
+        );
+        unwrapResult(await dispatch(streamNormalInput({ depth: depth + 1 })));
+      } else {
+        // Save plan to file if in plan mode
+        if (state3.session.mode === "plan") {
+          await dispatch(savePlanToFile());
+        }
+        dispatch(setInactive());
+        if (state3.session.mode === "agent" || isAutopilotEnabled) {
+          dispatch(ordinariusRunTraceFinish({ correlationId: state3.session.id || "session-unknown", ok: true }));
+        }
+      }
     } else if (needsApprovalPolicies.length > 0) {
       const builtInReadonlyAutoApproved = autoApprovedPolicies.filter(
         ({ toolCallState }) =>
@@ -355,6 +476,11 @@ export const streamNormalInput = createAsyncThunk<
         );
       }
 
+      // Save plan to file if in plan mode
+      const stateForPlan = getState();
+      if (stateForPlan.session.mode === "plan") {
+        await dispatch(savePlanToFile());
+      }
       dispatch(setInactive());
     } else {
       // auto stream cases increase thunk depth by 1 for debugging

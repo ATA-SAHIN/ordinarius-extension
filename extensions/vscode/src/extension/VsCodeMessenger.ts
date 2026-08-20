@@ -1,6 +1,9 @@
 import { ConfigHandler } from "core/config/ConfigHandler";
 import { DataLogger } from "core/data/log";
 import { EDIT_MODE_STREAM_ID } from "core/edit/constants";
+import * as os from "os";
+import * as fs from "fs";
+import * as path from "path";
 import {
   FromCoreProtocol,
   FromWebviewProtocol,
@@ -21,6 +24,7 @@ import {
   validateGitHubRepoUrl,
 } from "core/util/sanitization";
 import * as vscode from "vscode";
+import { randomUUID } from "crypto";
 
 import { ApplyManager } from "../apply";
 import { VerticalDiffManager } from "../diff/vertical/manager";
@@ -35,9 +39,17 @@ import { showTutorial } from "../util/tutorial";
 import { getExtensionUri } from "../util/vscode";
 import { VsCodeIde } from "../VsCodeIde";
 import { VsCodeWebviewProtocol } from "../webviewProtocol";
+import {
+  clearRunExpertProgressCallback,
+  hasRunExpertCorrelationId,
+  registerRunExpertAnswerDeltaCallback,
+  registerRunExpertProgressCallback,
+} from "../specialists/runExpertProgressBridge";
 
 import { encodeFullSlug } from "../../../../packages/config-yaml/dist";
 import { VsCodeExtension } from "./VsCodeExtension";
+import type { OrdinariusExecutionEvent } from "../../../../core/protocol/ideWebview";
+import { ORDINARIUS_EXECUTION_EVENT_VERSION } from "../../../../core/protocol/ideWebview";
 
 type ToIdeOrWebviewFromCoreProtocol = ToIdeFromCoreProtocol &
   ToWebviewFromCoreProtocol;
@@ -47,6 +59,30 @@ type ToIdeOrWebviewFromCoreProtocol = ToIdeFromCoreProtocol &
  * so we don't have to rewrite some of the handlers
  */
 export class VsCodeMessenger {
+  private readonly ordinariusProgressState = new Map<
+    string,
+    { lastAt: number; lastText: string }
+  >();
+
+  private emitOrdinariusProgress(
+    sessionCorrelationId: string,
+    content: string,
+  ): void {
+    const now = Date.now();
+    this.ordinariusProgressState.set(sessionCorrelationId, {
+      lastAt: now,
+      lastText: content,
+    });
+    this.webviewProtocol.send("ordinariusRunProgress", {
+      sessionCorrelationId,
+      event: {
+        v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+        type: "orchestration.log",
+        message: content,
+      },
+    });
+  }
+
   onWebview<T extends keyof FromWebviewProtocol>(
     messageType: T,
     handler: (
@@ -651,6 +687,148 @@ export class VsCodeMessenger {
       }
     });
 
+    // Ordinarius Expert Execution (Milestone 5)
+    this.onWebview("runExpert", async (msg) => {
+      const { mode, expert, sequence, query, sessionCorrelationId, nonInteractive } = msg.data;
+      const correlationId =
+        sessionCorrelationId?.trim() || `runexpert-${Date.now()}`;
+      const plannedExperts =
+        mode === "SINGLE"
+          ? expert || "RA"
+          : mode === "MULTI"
+            ? (sequence?.join(" -> ") || "RA -> Coder -> ITSec-Blue")
+            : "AUTO (RA routes)";
+      registerRunExpertProgressCallback(correlationId, (message: string) => {
+        this.emitOrdinariusProgress(correlationId, message);
+      });
+      this.emitOrdinariusProgress(
+        correlationId,
+        `[Ordinarius] Native pipeline started (${mode}) with ${plannedExperts}.`,
+      );
+
+      try {
+        return await vscode.commands.executeCommand("ordinarius.runExpert", {
+          mode,
+          expert,
+          sequence,
+          query,
+          sessionCorrelationId: correlationId,
+          nonInteractive,
+        });
+      } catch (e) {
+        this.emitOrdinariusProgress(
+          correlationId,
+          "[Ordinarius] Native pipeline aborted before completion. Check Output for diagnostics.",
+        );
+        console.error("Failed to run expert:", e);
+        vscode.window.showErrorMessage(
+          `Failed to run expert: ${e instanceof Error ? e.message : "Unknown error"}`,
+        );
+        return undefined;
+      } finally {
+        clearRunExpertProgressCallback(correlationId);
+        this.ordinariusProgressState.delete(correlationId);
+      }
+    });
+
+    this.onWebview("runExpertStream", async (msg) => {
+      const { mode, expert, sequence, query, sessionCorrelationId, nonInteractive } = msg.data;
+      const baseCorrelationId =
+        sessionCorrelationId?.trim() || `runexpert-${Date.now()}`;
+      const correlationId = hasRunExpertCorrelationId(baseCorrelationId)
+        ? `${baseCorrelationId}-${Date.now()}`
+        : baseCorrelationId;
+      const queue: string[] = [];
+      const waiters: Array<() => void> = [];
+      let finished = false;
+      let finalResult: any = undefined;
+      let runError: Error | undefined;
+      let streamSeq = 0;
+      const pushWire = (event: OrdinariusExecutionEvent) => {
+        streamSeq += 1;
+        const enriched: OrdinariusExecutionEvent = {
+          ...event,
+          seq: streamSeq,
+          eventId: randomUUID(),
+          correlationId,
+          ts: new Date().toISOString(),
+        };
+        queue.push(`${JSON.stringify(enriched)}\n`);
+        const waiter = waiters.shift();
+        waiter?.();
+      };
+      const waitForChunk = async () =>
+        new Promise<void>((resolve) => waiters.push(resolve));
+
+      // Single Cascade-style execution channel into the webview: orchestration + model deltas (NDJSON).
+      // Trace lines are applied in the thunk from orchestration.* events; model.text_delta → assistant only.
+      const progressRegistered = registerRunExpertProgressCallback(correlationId, (message: string) => {
+        pushWire({
+          v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+          type: "orchestration.log",
+          message,
+        });
+      });
+      const deltaRegistered = registerRunExpertAnswerDeltaCallback(correlationId, (delta: string) => {
+        if (delta.length === 0) return;
+        pushWire({
+          v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+          type: "model.text_delta",
+          delta,
+        });
+      });
+      if (!progressRegistered || !deltaRegistered) {
+        pushWire({
+          v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+          type: "orchestration.log",
+          level: "warn",
+          message: `[Ordinarius] Correlation ID collision detected; stream namespaced to ${correlationId}.`,
+        });
+      }
+
+      void (async () => {
+        try {
+          finalResult = await vscode.commands.executeCommand("ordinarius.runExpert", {
+            mode,
+            expert,
+            sequence,
+            query,
+            sessionCorrelationId: correlationId,
+            nonInteractive,
+          });
+        } catch (e) {
+          runError = e instanceof Error ? e : new Error(String(e));
+          const errText = `[Ordinarius] Stream execution failed: ${runError.message}`;
+          pushWire({
+            v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+            type: "orchestration.log",
+            level: "error",
+            message: errText,
+          });
+        } finally {
+          finished = true;
+          clearRunExpertProgressCallback(correlationId);
+          this.ordinariusProgressState.delete(correlationId);
+          const waiter = waiters.shift();
+          waiter?.();
+        }
+      })();
+
+      return (async function* () {
+        while (!finished || queue.length > 0) {
+          if (queue.length === 0) {
+            await waitForChunk();
+            continue;
+          }
+          yield queue.shift()!;
+        }
+        if (runError) {
+          throw runError;
+        }
+        return finalResult;
+      })();
+    });
+
     /** PASS THROUGH FROM WEBVIEW TO CORE AND BACK **/
     WEBVIEW_TO_CORE_PASS_THROUGH.forEach((messageType) => {
       this.onWebview(messageType, async (msg) => {
@@ -831,6 +1009,166 @@ export class VsCodeMessenger {
 
     this.onWebviewOrCore("reportError", async (msg) => {
       await handleLLMError(msg.data);
+    });
+
+    // OpenClaw Base Model Integration
+    this.onWebview("openclaw/getAgentBaseModel", async (msg) => {
+      const { agentId } = msg.data;
+      try {
+        // Read config file directly from ~/.openclaw/openclaw.json
+        const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const configContent = fs.readFileSync(configPath, "utf-8");
+        const config = JSON.parse(configContent);
+        
+        // Find the agent by id (case-insensitive)
+        const agents = config.agents?.list || [];
+        const agent = agents.find((a: any) => 
+          a.id?.toLowerCase() === agentId?.toLowerCase() ||
+          a.name?.toLowerCase() === agentId?.toLowerCase()
+        );
+        console.log("[OpenClaw] getAgentBaseModel:", agentId, "->", agent?.model);
+        return { model: agent?.model || null };
+      } catch (e) {
+        console.error("[OpenClaw] Error fetching agent base model:", e);
+        return { model: null };
+      }
+    });
+
+    this.onWebview("openclaw/getAvailableBaseModels", async () => {
+      try {
+        const response = await fetch("http://localhost:18789/v1/base-models", {
+          method: "GET",
+          headers: {
+            "Authorization": "Bearer ollama",
+            "Content-Type": "application/json",
+          },
+        });
+        if (!response.ok) {
+          console.error("[OpenClaw] Failed to fetch base models:", response.status);
+          return [];
+        }
+        const data = await response.json() as { status?: string; content?: any[] };
+        return data.content || [];
+      } catch (e) {
+        console.error("[OpenClaw] Error fetching base models:", e);
+        return [];
+      }
+    });
+
+    this.onWebview("openclaw/setAgentBaseModel", async (msg) => {
+      const { agentId, baseModelId } = msg.data;
+      try {
+        // Read and update config file directly
+        const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const configContent = fs.readFileSync(configPath, "utf-8");
+        const config = JSON.parse(configContent);
+        
+        // Find and update the agent
+        const agents = config.agents?.list || [];
+        const agentIndex = agents.findIndex((a: any) => 
+          a.id?.toLowerCase() === agentId?.toLowerCase() ||
+          a.name?.toLowerCase() === agentId?.toLowerCase()
+        );
+        
+        if (agentIndex === -1) {
+          console.error("[OpenClaw] Agent not found:", agentId);
+          return { success: false };
+        }
+        
+        // Update the model
+        agents[agentIndex].model = baseModelId;
+        
+        // Write back to config file
+        fs.writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
+        console.log("[OpenClaw] setAgentBaseModel:", agentId, "->", baseModelId);
+        
+        return { success: true };
+      } catch (e) {
+        console.error("[OpenClaw] Error setting agent base model:", e);
+        return { success: false };
+      }
+    });
+
+    this.onWebview("openclaw/getAgentLora", async (msg) => {
+      const { agentId } = msg.data;
+      try {
+        const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const configContent = fs.readFileSync(configPath, "utf-8");
+        const config = JSON.parse(configContent);
+        
+        const agents = config.agents?.list || [];
+        const agent = agents.find((a: any) => 
+          a.id?.toLowerCase() === agentId?.toLowerCase() ||
+          a.name?.toLowerCase() === agentId?.toLowerCase()
+        );
+        console.log("[OpenClaw] getAgentLora:", agentId, "->", agent?.lora_adapter);
+        return { lora: agent?.lora_adapter || "base" };
+      } catch (e) {
+        console.error("[OpenClaw] Error fetching agent lora:", e);
+        return { lora: "base" };
+      }
+    });
+
+    this.onWebview("openclaw/getAvailableLoras", async () => {
+      try {
+        const modelsPath = path.join(os.homedir(), "Desktop", "Y", "mit_intelligence_branch", "models");
+        
+        const loras = [{ title: "No LoRA", value: "base" }];
+        
+        if (fs.existsSync(modelsPath)) {
+          const entries = fs.readdirSync(modelsPath, { withFileTypes: true });
+          
+          for (const entry of entries) {
+            if (entry.isDirectory()) {
+              // Convert to Title Case
+              const title = entry.name
+                .split('_')
+                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                .join(' ');
+                
+              loras.push({
+                title: title,
+                value: entry.name
+              });
+            }
+          }
+        }
+        
+        return loras;
+      } catch (e) {
+        console.error("[OpenClaw] Error reading models dir:", e);
+        return [{ title: "No LoRA", value: "base" }];
+      }
+    });
+
+    this.onWebview("openclaw/setAgentLora", async (msg) => {
+      const { agentId, loraId } = msg.data;
+      try {
+        const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const configContent = fs.readFileSync(configPath, "utf-8");
+        const config = JSON.parse(configContent);
+        
+        const agents = config.agents?.list || [];
+        const agentIndex = agents.findIndex((a: any) => 
+          a.id?.toLowerCase() === agentId?.toLowerCase() ||
+          a.name?.toLowerCase() === agentId?.toLowerCase()
+        );
+        
+        if (agentIndex === -1) {
+          console.error("[OpenClaw] Agent not found:", agentId);
+          return { success: false };
+        }
+        
+        agents[agentIndex].lora_adapter = loraId;
+        
+        fs.writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
+        console.log("[OpenClaw] setAgentLora:", agentId, "->", loraId);
+        
+        return { success: true };
+      } catch (e) {
+        console.error("[OpenClaw] Error setting agent lora:", e);
+        return { success: false };
+      }
     });
   }
 }

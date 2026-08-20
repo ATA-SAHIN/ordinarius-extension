@@ -240,11 +240,38 @@ export async function callTool(
 }> {
   try {
     const args = safeParseToolCallArgs(toolCall);
-    const { contextItems, mcpUiState } = tool.uri
-      ? await callToolFromUri(tool.uri, args, extras)
-      : {
-          contextItems: await callBuiltInTool(tool.function.name, args, extras),
-        };
+    let contextItems: ContextItem[] = [];
+    let mcpUiState: McpUiState | undefined = undefined;
+
+    if (tool.uri) {
+      const uriResult = await callToolFromUri(tool.uri, args, extras);
+      contextItems = uriResult.contextItems;
+      mcpUiState = uriResult.mcpUiState;
+    } else {
+      try {
+        contextItems = await callBuiltInTool(tool.function.name, args, extras);
+      } catch (e: any) {
+        if (e.message?.includes("not found")) {
+          // ORDINARIUS PASSTHROUGH PROXY
+          // Proxies the tool call directly to our Native IDE Bridge (OrdinariusToolBridge)
+          // E.g., "runInTerminal" -> msg.messageType = "tool/runInTerminal"
+          const result = await extras.ideMessenger.request(`tool/${tool.function.name}` as any, args);
+          if (result && typeof result === "object" && (result as any).success === false) {
+            throw new Error(`Native tool error: ${(result as any).error}`);
+          }
+          contextItems = [
+            {
+              name: tool.displayTitle || tool.function.name,
+              description: "Native Tool output",
+              content: JSON.stringify(result, null, 2),
+              icon: tool.faviconUrl,
+            }
+          ];
+        } else {
+          throw e;
+        }
+      }
+    }
     if (tool.faviconUrl) {
       contextItems.forEach((item) => {
         item.icon = tool.faviconUrl;

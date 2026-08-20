@@ -29,6 +29,7 @@ type UIState = {
   ruleSettings: RulePolicies;
   reasoningSettings: ReasoningSettings;
   ttsActive: boolean;
+  isAutopilotEnabled: boolean;
 };
 
 export const DEFAULT_TOOL_SETTING: ToolPolicy = "allowedWithPermission";
@@ -49,6 +50,7 @@ export const DEFAULT_UI_SLICE: UIState = {
   },
   ruleSettings: {},
   reasoningSettings: {},
+  isAutopilotEnabled: false,
 };
 
 export const uiSlice = createSlice({
@@ -149,6 +151,9 @@ export const uiSlice = createSlice({
       state.reasoningSettings[action.payload.modelTitle] =
         action.payload.enabled;
     },
+    setAutopilotEnabled: (state, action: PayloadAction<boolean>) => {
+      state.isAutopilotEnabled = action.payload;
+    },
   },
 });
 
@@ -166,6 +171,7 @@ export const {
   toggleRuleSetting,
   setTTSActive,
   setReasoningSetting,
+  setAutopilotEnabled,
 } = uiSlice.actions;
 
 export default uiSlice.reducer;

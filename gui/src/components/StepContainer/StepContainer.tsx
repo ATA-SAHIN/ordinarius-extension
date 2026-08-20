@@ -16,6 +16,8 @@ interface StepContainerProps {
   index: number;
   isLast: boolean;
   latestSummaryIndex?: number;
+  /** When true, hide message markdown (shown interleaved with tools instead). */
+  hideMessageContent?: boolean;
 }
 
 export default function StepContainer(props: StepContainerProps) {
@@ -80,9 +82,11 @@ export default function StepContainer(props: StepContainerProps) {
         className={`bg-background p-1 px-1.5 ${isBeforeLatestSummary ? "opacity-35" : ""}`}
       >
         {uiConfig?.displayRawMarkdown ? (
-          <pre className="text-2xs max-w-full overflow-x-auto whitespace-pre-wrap break-words p-4">
-            {renderChatMessage(props.item.message)}
-          </pre>
+          props.hideMessageContent ? null : (
+            <pre className="text-2xs max-w-full overflow-x-auto whitespace-pre-wrap break-words p-4">
+              {renderChatMessage(props.item.message)}
+            </pre>
+          )
         ) : (
           <>
             {props.item.reasoning?.text && (
@@ -94,11 +98,13 @@ export default function StepContainer(props: StepContainerProps) {
               />
             )}
 
-            <StyledMarkdownPreview
-              isRenderingInStepContainer
-              source={stripImages(props.item.message.content)}
-              itemIndex={props.index}
-            />
+            {!props.hideMessageContent && (
+              <StyledMarkdownPreview
+                isRenderingInStepContainer
+                source={stripImages(props.item.message.content)}
+                itemIndex={props.index}
+              />
+            )}
           </>
         )}
         {props.isLast && <ThinkingIndicator historyItem={props.item} />}

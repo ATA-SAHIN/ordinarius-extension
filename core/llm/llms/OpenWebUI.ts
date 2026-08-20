@@ -49,6 +49,7 @@ interface OpenAIChatCompletionRequest {
   presence_penalty?: number;
   frequency_penalty?: number;
   tools?: any[];
+  ordinarius?: unknown;
 }
 
 // OpenAI-compatible streaming response chunk
@@ -194,7 +195,7 @@ class OpenWebUI extends BaseLLM {
     messages: ChatMessage[],
     options: CompletionOptions,
   ): OpenAIChatCompletionRequest {
-    return {
+    const request: OpenAIChatCompletionRequest = {
       model: this.model,
       messages: messages.map((m) => this._convertToChatMessage(m)),
       temperature: options.temperature,
@@ -206,6 +207,12 @@ class OpenWebUI extends BaseLLM {
       frequency_penalty: options.frequencyPenalty,
       ...(options.tools && { tools: options.tools }),
     };
+
+    if ("ordinariusEnvelope" in options && options.ordinariusEnvelope) {
+      request.ordinarius = options.ordinariusEnvelope;
+    }
+
+    return request;
   }
 
   protected async *_streamChat(

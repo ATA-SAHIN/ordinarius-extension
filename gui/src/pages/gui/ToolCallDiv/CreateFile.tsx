@@ -1,25 +1,31 @@
-import { getMarkdownLanguageTagForFile } from "core/util";
-import StyledMarkdownPreview from "../../../components/StyledMarkdownPreview";
+import { FileDiffCard } from "./FileDiffCard";
 
 interface CreateFileToolCallProps {
   relativeFilepath: string;
   fileContents: string;
   historyIndex: number;
+  toolCallId?: string;
+  status?: string;
+  /** Prior disk content when overwriting; omit/empty for new files. */
+  originalContent?: string;
 }
 
 export function CreateFile(props: CreateFileToolCallProps) {
-  if (!props.fileContents) {
+  if (!props.relativeFilepath) {
+    return null;
+  }
+  if (props.fileContents === undefined || props.fileContents === null) {
     return null;
   }
 
-  const src = `\`\`\`${getMarkdownLanguageTagForFile(props.relativeFilepath ?? "output.txt")} ${props.relativeFilepath}\n${props.fileContents ?? ""}\n\`\`\``;
-
-  return props.relativeFilepath ? (
-    <StyledMarkdownPreview
-      isRenderingInStepContainer
-      disableManualApply
-      source={src}
-      itemIndex={props.historyIndex}
+  return (
+    <FileDiffCard
+      filepath={props.relativeFilepath}
+      oldContent={props.originalContent ?? ""}
+      newContent={props.fileContents}
+      toolCallId={props.toolCallId}
+      status={props.status}
+      historyIndex={props.historyIndex}
     />
-  ) : null;
+  );
 }

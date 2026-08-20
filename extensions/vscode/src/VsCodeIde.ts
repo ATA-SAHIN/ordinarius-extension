@@ -18,6 +18,7 @@ import { VsCodeIdeUtils } from "./util/ideUtils";
 import { getExtensionVersion, isExtensionPrerelease } from "./util/util";
 import { getExtensionUri, openEditorAndRevealRange } from "./util/vscode";
 import { VsCodeWebviewProtocol } from "./webviewProtocol";
+import { CapturedTerminal } from "./terminal/terminalEmulator";
 
 import type {
   DocumentSymbol,
@@ -38,6 +39,7 @@ import type {
 class VsCodeIde implements IDE {
   ideUtils: VsCodeIdeUtils;
   secretStorage: SecretStorage;
+  private agentTerminals: Map<string, CapturedTerminal[]> = new Map();
 
   constructor(
     private readonly vscodeWebviewProtocolPromise: Promise<VsCodeWebviewProtocol>,
@@ -269,7 +271,14 @@ class VsCodeIde implements IDE {
     };
   }
 
-  async getTerminalContents(): Promise<string> {
+  async getTerminalContents(options?: { target_agent_id?: string }): Promise<string> {
+    if (options?.target_agent_id) {
+      const terminals = this.agentTerminals.get(options.target_agent_id);
+      if (terminals && terminals.length > 0) {
+        terminals[terminals.length - 1].show();
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
     return await this.ideUtils.getTerminalContents(1);
   }
 
@@ -352,7 +361,46 @@ class VsCodeIde implements IDE {
       terminal = vscode.window.createTerminal(options?.terminalName);
     }
     terminal.show();
-    terminal.sendText(command, false);
+    terminal.sendText(command, true);
+  }
+
+  private getAgentDisplayName(agentId: string): string {
+    const map: Record<string, string> = {
+        "coder": "💻 Coder: Execution",
+        "ra": "👑 RA: Root Protocol",
+        "itsec": "🔐 Sentinel: Scan",
+        "librarian": "📚 Librarian: Toolkit",
+        "columbus": "🧭 Columbus: Web",
+        "dev": "🤖 C3-PO: Protocol",
+        "system": "⚙️ Ordinarius: System"
+    };
+    return map[agentId] || `🤖 ${agentId.toUpperCase()}: Task`;
+  }
+
+  async runCommandWithOutput(command: string, options?: { onPartialOutput?: (str: string) => void; agentId?: string }): Promise<string> {
+    const agentId = options?.agentId || "system";
+    const terminals = this.agentTerminals.get(agentId) || [];
+    
+    // Boşta olan terminali bul
+    let terminal = terminals.find(t => !t.isBusy);
+
+    // Boşta terminal yoksa veya hiç yoksa YENİ terminal oluştur
+    if (!terminal) {
+        const index = terminals.length + 1;
+        const suffix = index > 1 ? ` (${index})` : "";
+        const terminalName = this.getAgentDisplayName(agentId) + suffix;
+
+        terminal = new CapturedTerminal({ name: terminalName });
+        terminals.push(terminal);
+        this.agentTerminals.set(agentId, terminals);
+    }
+
+    terminal.setOnCommandOutput((output) => {
+        options?.onPartialOutput?.(output);
+    });
+
+    terminal.show();
+    return await terminal.runCommand(command);
   }
 
   async saveFile(fileUri: string): Promise<void> {

@@ -18,6 +18,7 @@ import { OrganizationsSection } from "./sections/OrganizationsSection";
 import { RulesSection } from "./sections/RulesSection";
 import { ToolsSection } from "./sections/ToolsSection";
 import { UserSettingsSection } from "./sections/UserSettingsSection";
+import { OpenClawPanel } from "../openclaw/OpenClawPanel";
 
 interface TabOption {
   id: string;
@@ -72,7 +73,7 @@ export const topTabSections: TabSection[] = [
       },
       {
         id: "tools",
-        label: "Tools",
+        label: "Tools / Skills",
         component: (
           <ConfigSection>
             <ToolsSection />
@@ -126,6 +127,26 @@ export const topTabSections: TabSection[] = [
         ),
         icon: (
           <CircleStackIcon className="xs:h-4 xs:w-4 h-3 w-3 flex-shrink-0" />
+        ),
+      },
+    ],
+  },
+  {
+    id: "openclaw",
+    showTopDivider: true,
+    tabs: [
+      {
+        id: "openclaw",
+        label: "OpenClaw",
+        component: (
+          <ConfigSection>
+            <OpenClawPanel />
+          </ConfigSection>
+        ),
+        icon: (
+          <span className="xs:text-sm text-xs flex-shrink-0" role="img" aria-label="OpenClaw">
+            🦞
+          </span>
         ),
       },
     ],

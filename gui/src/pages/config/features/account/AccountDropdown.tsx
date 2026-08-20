@@ -49,17 +49,16 @@ export function AccountDropdown() {
         {({ open }) => (
           <>
             <ListboxButton
-              className={`text-description w-full justify-start gap-1 border-none px-2 py-1.5 ${
-                open ? "bg-input" : "hover:bg-input bg-inherit"
-              }`}
+              className={`text-description w-full justify-start gap-1 border-none px-2 py-1.5 ${open ? "bg-input" : "hover:bg-input bg-inherit"
+                }`}
             >
               <UserCircleIconSolid className="xs:h-4 xs:w-4 h-3 w-3 flex-shrink-0" />
               <div className="ml-1 flex min-w-0 flex-1 flex-col items-start overflow-hidden">
                 <span className="w-full truncate text-xs font-medium hover:brightness-110">
-                  {session.account.label}
+                  {session.account?.label || "Local Account"}
                 </span>
                 <span className="text-description-muted w-full truncate text-xs">
-                  {session.account.id}
+                  {session.account?.id || "Local"}
                 </span>
               </div>
             </ListboxButton>
@@ -70,10 +69,10 @@ export function AccountDropdown() {
                   <UserCircleIconSolid className="h-5 w-5 flex-shrink-0" />
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate text-xs font-medium">
-                      {session.account.label}
+                      {session.account?.label || "Local Account"}
                     </span>
                     <span className="text-description-muted truncate text-xs">
-                      {session.account.id}
+                      {session.account?.id || "Local"}
                     </span>
                   </div>
                 </div>

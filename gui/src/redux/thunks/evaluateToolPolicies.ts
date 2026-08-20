@@ -27,6 +27,16 @@ async function evaluateToolPolicy(
     return { policy: "allowedWithoutPermission", toolCallState };
   }
 
+  // Ordinarius Autopilot Global Override
+  // If the user has toggled global autopilot, bypass manual approvals immediately.
+  const isAutopilotEnabled =
+    toolPolicies["ordinarius_autopilot_global_override"] ===
+    "allowedWithoutPermission";
+
+  if (isAutopilotEnabled) {
+    return { policy: "allowedWithoutPermission", toolCallState };
+  }
+
   const basePolicy =
     toolPolicies[toolCallState.toolCall.function.name] ??
     activeTools.find(

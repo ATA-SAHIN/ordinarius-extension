@@ -10,6 +10,7 @@ import { TextResourceContents } from "@modelcontextprotocol/sdk/types.js";
 import Parser from "web-tree-sitter";
 import { CodebaseIndexer } from "./indexing/CodebaseIndexer";
 import { LLMConfigurationStatuses } from "./llm/constants";
+import type { OrdinariusStreamEnvelope } from "./ordinarius/expertSession";
 
 declare global {
   interface Window {
@@ -53,14 +54,14 @@ export interface IndexingProgressUpdate {
   desc: string;
   shouldClearIndexes?: boolean;
   status:
-    | "loading"
-    | "waiting"
-    | "indexing"
-    | "done"
-    | "failed"
-    | "paused"
-    | "disabled"
-    | "cancelled";
+  | "loading"
+  | "waiting"
+  | "indexing"
+  | "done"
+  | "failed"
+  | "paused"
+  | "disabled"
+  | "cancelled";
   debugInfo?: string;
   warnings?: string[];
 }
@@ -97,7 +98,7 @@ type RequiredLLMOptions =
 
 export interface ILLM
   extends Omit<LLMOptions, RequiredLLMOptions>,
-    Required<Pick<LLMOptions, RequiredLLMOptions>> {
+  Required<Pick<LLMOptions, RequiredLLMOptions>> {
   get providerName(): string;
   get underlyingProviderName(): string;
 
@@ -285,6 +286,10 @@ export interface Session {
   mode?: MessageModes;
   /** Optional: title of the selected chat model for this session */
   chatModelTitle?: string | null;
+  /** Optional: agent ID bound to this session */
+  agentId?: string | null;
+  /** Optional: whether the session is considered an active task */
+  isActive?: boolean;
   /** Optional: cumulative usage and cost for all LLM API calls in this session */
   usage?: SessionUsage;
 }
@@ -522,6 +527,10 @@ interface ToolCallState {
   output?: ContextItem[];
   tool?: Tool;
   mcpUiState?: McpUiState;
+  /** Assistant NL frozen at tool start (Windsurf interleave). */
+  narrationBefore?: string;
+  /** Length of assistant message.content when this tool started. */
+  contentMark?: number;
 }
 
 interface Reasoning {
@@ -872,6 +881,9 @@ export interface IDE {
 
   runCommand(command: string, options?: TerminalOptions): Promise<void>;
 
+  /** Native auto-loop terminal integration: spawns a VS Code terminal and returns its captured stdout over node-pty */
+  runCommandWithOutput?(command: string, options?: { onPartialOutput?: (str: string) => void }): Promise<string>;
+
   saveFile(fileUri: string): Promise<void>;
 
   readFile(fileUri: string): Promise<string>;
@@ -885,10 +897,10 @@ export interface IDE {
   getCurrentFile(): Promise<
     | undefined
     | {
-        isUntitled: boolean;
-        path: string;
-        contents: string;
-      }
+      isUntitled: boolean;
+      path: string;
+      contents: string;
+    }
   >;
 
   getPinnedFiles(): Promise<string[]>;
@@ -1102,15 +1114,16 @@ export interface CustomCommand {
 export interface Prediction {
   type: "content";
   content:
-    | string
-    | {
-        type: "text";
-        text: string;
-      }[];
+  | string
+  | {
+    type: "text";
+    text: string;
+  }[];
 }
 
 export interface ToolExtras {
   ide: IDE;
+  ideMessenger?: any;
   llm: ILLM;
   fetch: FetchFunction;
   tool: Tool;
@@ -1217,6 +1230,8 @@ export interface BaseCompletionOptions {
   reasoning?: boolean;
   reasoningBudgetTokens?: number;
   promptCaching?: boolean;
+  /** Ordinarius HTTP: forwarded in request JSON as `ordinarius` (validated server-side). */
+  ordinariusEnvelope?: OrdinariusStreamEnvelope;
 }
 
 export interface ModelCapability {
@@ -1800,9 +1815,9 @@ export interface Config {
   embeddingsProvider?: EmbeddingsProviderDescription | ILLM;
   /** The model that Continue will use for tab autocompletions. */
   tabAutocompleteModel?:
-    | CustomLLM
-    | JSONModelDescription
-    | (CustomLLM | JSONModelDescription)[];
+  | CustomLLM
+  | JSONModelDescription
+  | (CustomLLM | JSONModelDescription)[];
   /** Options for tab autocomplete */
   tabAutocompleteOptions?: Partial<TabAutocompleteOptions>;
   /** UI styles customization */
@@ -1897,9 +1912,9 @@ export type PackageDetailsSuccess = PackageDetails & {
 export type PackageDocsResult = {
   packageInfo: ParsedPackageInfo;
 } & (
-  | { error: string; details?: never }
-  | { details: PackageDetailsSuccess; error?: never }
-);
+    | { error: string; details?: never }
+    | { details: PackageDetailsSuccess; error?: never }
+  );
 
 export interface TerminalOptions {
   reuseTerminal?: boolean;
@@ -1968,6 +1983,8 @@ interface AddToChatPayloadItem {
 
 export interface MessageOption {
   precompiled: boolean;
+  /** Same as completionOptions.ordinariusEnvelope when set for streaming metadata. */
+  ordinariusEnvelope?: OrdinariusStreamEnvelope;
 }
 
 /* LSP-specific interfaces. */

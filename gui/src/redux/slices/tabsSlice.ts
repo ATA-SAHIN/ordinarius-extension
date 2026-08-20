@@ -5,10 +5,18 @@ export interface Tab {
   title: string;
   isActive: boolean;
   sessionId?: string;
+  /** Multi-Cascade: Whether this tab's session is currently streaming */
+  isStreaming?: boolean;
+  /** Multi-Cascade: Mode of this tab's session */
+  mode?: "chat" | "agent" | "plan" | "background";
 }
 
 interface TabsState {
   tabs: Tab[];
+  /** Multi-Cascade: Maximum concurrent sessions allowed */
+  maxConcurrentSessions: number;
+  /** Multi-Cascade: Currently active streaming sessions count */
+  activeStreamingCount: number;
 }
 
 export const INITIAL_TABS_STATE: TabsState = {
@@ -19,6 +27,8 @@ export const INITIAL_TABS_STATE: TabsState = {
       isActive: true,
     },
   ],
+  maxConcurrentSessions: 5,
+  activeStreamingCount: 0,
 };
 
 export const tabsSlice = createSlice({
@@ -125,6 +135,29 @@ export const tabsSlice = createSlice({
           });
       }
     },
+    // Multi-Cascade actions (Windsurf parity)
+    setTabStreaming: (
+      state,
+      action: PayloadAction<{ tabId: string; isStreaming: boolean }>,
+    ) => {
+      const { tabId, isStreaming } = action.payload;
+      state.tabs = state.tabs.map((tab) =>
+        tab.id === tabId ? { ...tab, isStreaming } : tab,
+      );
+      state.activeStreamingCount = state.tabs.filter((t) => t.isStreaming).length;
+    },
+    setTabMode: (
+      state,
+      action: PayloadAction<{ tabId: string; mode: Tab["mode"] }>,
+    ) => {
+      const { tabId, mode } = action.payload;
+      state.tabs = state.tabs.map((tab) =>
+        tab.id === tabId ? { ...tab, mode } : tab,
+      );
+    },
+    setMaxConcurrentSessions: (state, action: PayloadAction<number>) => {
+      state.maxConcurrentSessions = action.payload;
+    },
   },
 });
 
@@ -135,6 +168,9 @@ export const {
   removeTab,
   setActiveTab,
   handleSessionChange,
+  setTabStreaming,
+  setTabMode,
+  setMaxConcurrentSessions,
 } = tabsSlice.actions;
 
 export default tabsSlice.reducer;

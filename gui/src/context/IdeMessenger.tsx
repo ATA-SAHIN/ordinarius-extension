@@ -81,10 +81,18 @@ export class IdeMessenger implements IIdeMessenger {
     this.ide = new MessageIde(
       async (messageType, data) => {
         const result = await this.request(messageType, data);
-        if (result.status === "error") {
+        
+        // Handle explicit error status
+        if (result && typeof result === 'object' && result.status === "error") {
           throw new Error(result.error);
         }
-        return result.content;
+        
+        // Handle Ordinarius tool bridge error strings natively
+        if (typeof result === 'string') {
+           throw new Error(result);
+        }
+
+        return result && typeof result === 'object' && 'content' in result ? result.content : result;
       },
       () => {},
     );

@@ -11,6 +11,8 @@ import {
   vscBackground,
   vscEditorBackground,
   vscForeground,
+  vscInputBackground,
+  lightGray,
 } from "..";
 import useUpdatingRef from "../../hooks/useUpdatingRef";
 import { useAppSelector } from "../../redux/hooks";
@@ -140,6 +142,28 @@ const StyledMarkdown = styled.div<{
 
   > *:last-child {
     margin-bottom: 0;
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 1em;
+    margin-bottom: 1em;
+  }
+
+  th, td {
+    border: 1px solid ${lightGray}40;
+    padding: 6px 12px;
+  }
+
+  th {
+    font-weight: 600;
+    background-color: ${vscInputBackground};
+    text-align: left;
+  }
+
+  tr:nth-child(2n) {
+    background-color: ${lightGray}15;
   }
 `;
 

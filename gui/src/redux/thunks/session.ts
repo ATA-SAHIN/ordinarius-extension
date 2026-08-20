@@ -118,8 +118,10 @@ export const loadSession = createAsyncThunk<
     const session = await getSession(extra.ideMessenger, sessionId);
     dispatch(newSession(session));
 
-    // Restore selected chat model from session, if present
-    if (session.chatModelTitle) {
+    // Restore selected agent/model from session, prioritizing agentId
+    if (session.agentId) {
+      void dispatch(selectChatModelForProfile(session.agentId));
+    } else if (session.chatModelTitle) {
       void dispatch(selectChatModelForProfile(session.chatModelTitle));
     }
   },
@@ -150,9 +152,11 @@ export const loadRemoteSession = createAsyncThunk<
     const session = await getRemoteSession(extra.ideMessenger, remoteId);
     dispatch(newSession(session));
 
-    // Restore selected chat model from session, if present
-    if (session.chatModelTitle) {
-      dispatch(selectChatModelForProfile(session.chatModelTitle));
+    // Restore selected agent/model from session, prioritizing agentId
+    if (session.agentId) {
+      void dispatch(selectChatModelForProfile(session.agentId));
+    } else if (session.chatModelTitle) {
+      void dispatch(selectChatModelForProfile(session.chatModelTitle));
     }
   },
 );
@@ -166,14 +170,14 @@ export const selectChatModelForProfile = createAsyncThunk<
   async (modelTitle, { extra, dispatch, getState }) => {
     const state = getState();
     const modelMatch = state.config.config?.modelsByRole?.chat?.find(
-      (m) => m.title === modelTitle,
+      (m) => m.title?.toLowerCase() === modelTitle?.toLowerCase(),
     );
     const selectedProfile = selectSelectedProfile(state);
     if (selectedProfile && modelMatch) {
       await dispatch(
         updateSelectedModelByRole({
           role: "chat",
-          modelTitle: modelTitle,
+          modelTitle: modelMatch.title,
           selectedProfile,
         }),
       );

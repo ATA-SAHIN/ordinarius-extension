@@ -1,6 +1,7 @@
 import { ContextItem, ToolCallState } from "core";
-import { getMarkdownLanguageTagForFile } from "core/util";
-import StyledMarkdownPreview from "../../../components/StyledMarkdownPreview";
+import { useAppSelector } from "../../../redux/hooks";
+import { selectApplyStateByToolCallId } from "../../../redux/selectors/selectToolCalls";
+import { FileDiffCard } from "./FileDiffCard";
 
 type EditToolCallProps = {
   showToolCallStatusIcon?: boolean;
@@ -10,6 +11,7 @@ type EditToolCallProps = {
   toolCallId?: string;
   output?: undefined | ContextItem[];
   status?: ToolCallState["status"];
+  originalContent?: string;
 };
 
 export function EditFile(props: EditToolCallProps) {
@@ -17,18 +19,31 @@ export function EditFile(props: EditToolCallProps) {
     return null;
   }
 
-  const src = `\`\`\`${getMarkdownLanguageTagForFile(props.relativeFilePath)} ${props.relativeFilePath}${props.changes ? "\n" + props.changes + "\n" : "\n"}\`\`\``;
+  const applyState = useAppSelector((state) =>
+    props.toolCallId
+      ? selectApplyStateByToolCallId(state, props.toolCallId)
+      : undefined,
+  );
+
+  const oldContent =
+    props.originalContent ?? applyState?.originalFileContent ?? "";
+  // `changes` is typically the proposed new file body (or a patch hunk).
+  // Prefer apply-state fileContent when present (post-write verify).
+  const newContent =
+    applyState?.fileContent ?? props.changes ?? "";
+
+  if (!newContent && !oldContent) {
+    return null;
+  }
 
   return (
-    <StyledMarkdownPreview
-      showToolCallStatusIcon={props.showToolCallStatusIcon}
-      expandCodeblocks={false}
-      isRenderingInStepContainer
-      disableManualApply
-      source={src}
+    <FileDiffCard
+      filepath={props.relativeFilePath}
+      oldContent={oldContent}
+      newContent={newContent || props.changes || ""}
       toolCallId={props.toolCallId}
-      itemIndex={props.historyIndex}
-      collapsible={true}
+      status={props.status}
+      historyIndex={props.historyIndex}
     />
   );
 }

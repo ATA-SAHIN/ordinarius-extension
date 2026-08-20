@@ -6,6 +6,9 @@ import * as toolDefinitions from "./definitions";
 export const getBaseToolDefinitions = () => [
   toolDefinitions.readFileTool,
   toolDefinitions.createNewFileTool,
+  toolDefinitions.deleteFileTool,
+  toolDefinitions.renameFileTool,
+  toolDefinitions.fixLintErrorsTool,
   toolDefinitions.runTerminalCommandTool,
   toolDefinitions.globSearchTool,
   toolDefinitions.viewDiffTool,
@@ -13,6 +16,20 @@ export const getBaseToolDefinitions = () => [
   toolDefinitions.lsTool,
   toolDefinitions.createRuleBlock,
   toolDefinitions.fetchUrlContentTool,
+
+  // Ordinarius Native Tools
+  toolDefinitions.awaitTerminalTool,
+  toolDefinitions.getTerminalOutputTool,
+  toolDefinitions.killTerminalTool,
+  toolDefinitions.createAndRunTaskTool,
+  toolDefinitions.terminalLastCommandTool,
+  toolDefinitions.terminalSelectionTool,
+  toolDefinitions.openBrowserPageTool,
+  toolDefinitions.runSubagentTool,
+  toolDefinitions.newTemplateTool,
+  toolDefinitions.askQuestionsTool,
+  toolDefinitions.extensionsTool,
+  toolDefinitions.renderMermaidTool,
 ];
 
 export const getConfigDependentToolDefinitions = async (

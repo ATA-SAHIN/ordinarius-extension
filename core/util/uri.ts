@@ -142,6 +142,9 @@ export function getShortestUniqueRelativeUriPaths(
   uri: string;
   uniquePath: string;
 }[] {
+  if (!Array.isArray(uris)) uris = [];
+  if (!Array.isArray(dirUriCandidates)) dirUriCandidates = [];
+
   // Split all URIs into segments and count occurrences of each suffix combination
   const segmentCombinationsMap = new Map<string, number>();
   const segmentsInfo = uris.map((uri) => {

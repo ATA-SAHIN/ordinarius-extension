@@ -313,6 +313,12 @@ class OpenAI extends BaseLLM {
       finalOptions.prediction = undefined;
     }
 
+    // Preserve Ordinarius control-plane envelope for OpenAI-compatible backends
+    // (Open WebUI / Ordinarius Lab) that consume this extension field.
+    if ("ordinariusEnvelope" in options && options.ordinariusEnvelope) {
+      (finalOptions as any).ordinarius = options.ordinariusEnvelope;
+    }
+
     return finalOptions;
   }
 

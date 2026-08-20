@@ -44,13 +44,16 @@ export const InputBoxDiv = styled.div<{}>`
 `;
 
 export const HoverDiv = styled.div`
-  position: absolute;
+  position: fixed;
+  z-index: 99999;
+  pointer-events: none;
   width: 100%;
   height: 100%;
   top: 0;
   left: 0;
   opacity: 0.5;
-  background-color: ${vscBadgeBackground};
+  background-color: rgba(30, 30, 30, 0.75);
+  backdrop-filter: blur(2px);
   color: ${vscForeground};
   display: flex;
   align-items: center;
@@ -58,7 +61,9 @@ export const HoverDiv = styled.div`
 `;
 
 export const HoverTextDiv = styled.div`
-  position: absolute;
+  position: fixed;
+  z-index: 99999;
+  pointer-events: none;
   width: 100%;
   height: 100%;
   top: 0;

@@ -55,7 +55,6 @@ beforeEach(async () => {
 
 test(
   "Edit run with ask first policy and no auto apply",
-  // @ts-expect-error - vitest timeout option
   { timeout: 15000 },
   async () => {
     // Setup

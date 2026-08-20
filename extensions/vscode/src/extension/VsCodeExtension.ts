@@ -328,6 +328,17 @@ export class VsCodeExtension {
     );
     resolveVerticalDiffManager?.(this.verticalDiffManager);
 
+    import("../specialists/OpenClawIdeClient").then(({ OpenClawIdeClient }) => {
+      const openClawIdeClient = new OpenClawIdeClient(
+        this.ide,
+        this.sidebar.webviewProtocol,
+        this.verticalDiffManager,
+        this.configHandler
+      );
+      openClawIdeClient.connect();
+      context.subscriptions.push({ dispose: () => openClawIdeClient.dispose() });
+    }).catch(console.error);
+
     void setupRemoteConfigSync(() =>
       this.configHandler.reloadConfig.bind(this.configHandler)(
         "Remote config sync",
@@ -648,8 +659,7 @@ export class VsCodeExtension {
 
     // Register a content provider for the readonly virtual documents
     const documentContentProvider = new (class
-      implements vscode.TextDocumentContentProvider
-    {
+      implements vscode.TextDocumentContentProvider {
       // emitter and its event
       onDidChangeEmitter = new vscode.EventEmitter<vscode.Uri>();
       onDidChange = this.onDidChangeEmitter.event;

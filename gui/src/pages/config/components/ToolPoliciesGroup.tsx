@@ -17,6 +17,8 @@ interface ToolPoliciesGroupProps {
   displayName: string;
   allToolsOff: boolean;
   duplicateDetection: Record<string, boolean>;
+  toolsOverride?: Tool[];
+  agentId?: string;
 }
 
 export function ToolPoliciesGroup({
@@ -25,6 +27,8 @@ export function ToolPoliciesGroup({
   displayName,
   allToolsOff,
   duplicateDetection,
+  toolsOverride,
+  agentId,
 }: ToolPoliciesGroupProps) {
   const dispatch = useAppDispatch();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -33,8 +37,9 @@ export function ToolPoliciesGroup({
     (state) => state.config.config.tools as Tool[],
   );
   const tools = useMemo(() => {
+    if (toolsOverride) return toolsOverride;
     return availableTools.filter((t) => t.group === groupName);
-  }, [availableTools, groupName]);
+  }, [availableTools, groupName, toolsOverride]);
 
   const toolGroupSettings = useAppSelector(
     (state) => state.ui.toolGroupSettings,
@@ -110,6 +115,7 @@ export function ToolPoliciesGroup({
               tool={tool}
               duplicatesDetected={duplicateDetection[tool.function.name]}
               isGroupEnabled={isGroupEnabled}
+              agentId={agentId}
             />
           ))}
         </div>

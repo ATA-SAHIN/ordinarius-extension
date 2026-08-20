@@ -263,7 +263,7 @@ export class InlineTipManager {
     // }
 
     try {
-      const builder = svgBuilder.newInstance
+      const builder: any = svgBuilder.newInstance
         ? svgBuilder.newInstance()
         : svgBuilder;
       const svgContent = builder

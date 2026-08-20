@@ -42,7 +42,17 @@ export async function inferResolvedUriFromRelativePath(
   const dirs = dirCandidates ?? (await ide.getWorkspaceDirs());
 
   if (dirs.length === 0) {
-    throw new Error("inferResolvedUriFromRelativePath: no dirs provided");
+    // No workspace dirs available (e.g. the Ordinarius Cascade webview, where
+    // file ops are actually performed by the IDE bridge and this GUI-side
+    // resolution result is unused). Degrade gracefully to a best-effort URI
+    // instead of throwing an uncaught error that just spams the console.
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(relativePath)) {
+      return relativePath; // already a URI (file://, vscode-…)
+    }
+    if (relativePath.startsWith("/")) {
+      return `file://${relativePath}`; // absolute POSIX path
+    }
+    return `file:///${pathToUriPathSegment(relativePath)}`;
   }
 
   const segments = pathToUriPathSegment(relativePath).split("/");

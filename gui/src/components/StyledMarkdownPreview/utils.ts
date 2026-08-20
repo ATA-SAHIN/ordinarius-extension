@@ -27,12 +27,26 @@ export function isTerminalCodeBlock(
   language: string | undefined | null,
   text: string,
 ) {
-  return (
-    (language && terminalLanguages.includes(language)) ||
-    ((!language || language?.length === 0) &&
-      (text.trim().split("\n").length === 1 ||
-        commonTerminalCommands.some((c) => text.trim().startsWith(c))))
-  );
+  // Explicit shell language → always a terminal block.
+  if (language && terminalLanguages.includes(language)) {
+    return true;
+  }
+  // Any OTHER explicit language (typescript, python, json, …) is prose/code,
+  // never a runnable terminal command.
+  if (language && language.length > 0) {
+    return false;
+  }
+  // No language tag: ONLY treat as a terminal command when the first token is
+  // a known command. Previously any single-line untagged block was treated as
+  // a command, which misclassified file paths and compiler/error output
+  // (e.g. "test_lint.ts:1:7 error TS2322") as "dangerous commands" with a Run
+  // button — the main reason assistant prose looked broken/non-premium.
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const firstToken = trimmed.split("\n")[0].trim().split(/\s+/)[0];
+  return commonTerminalCommands.includes(firstToken);
 }
 
 function childToText(child: any): string {

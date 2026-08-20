@@ -21,18 +21,19 @@
 // 1. Highlight the code below
 // 2. Press [Cmd/Ctrl + I] to Edit
 // 3. Try asking Continue to "make this more readable"
-public static int[] sortingAlgorithm(int[] x) {
-    for (int i = 0; i < x.length; i++) {
-        for (int j = 0; j < x.length - 1; j++) {
-            if (x[j] > x[j + 1]) {
-                int temp = x[j];
-                x[j] = x[j + 1];
-                x[j + 1] = temp;
+class continue_tutorial {
+    public static int[] sortingAlgorithm(int[] x) {
+        for (int i = 0; i < x.length; i++) {
+            for (int j = 0; j < x.length - 1; j++) {
+                if (x[j] > x[j + 1]) {
+                    int temp = x[j];
+                    x[j] = x[j + 1];
+                    x[j + 1] = temp;
+                }
             }
         }
+        return x;
     }
-    return x;
-}
 
 // —————————————————————————————————————————————————     Chat      ————————————————————————————————————————————————— //
 //                    Chat makes it easy to ask for help from an LLM without needing to leave the IDE.
@@ -40,17 +41,18 @@ public static int[] sortingAlgorithm(int[] x) {
 // 1. Highlight the code below
 // 2. Press [Cmd/Ctrl + J] to add to Chat
 // 3. Try asking Continue "what sorting algorithm is this?"
-public static int[] sortingAlgorithm2(int[] x) {
-    for (int i = 0; i < x.length; i++) {
-        for (int j = 0; j < x.length - 1; j++) {
-            if (x[j] > x[j + 1]) {
-                int temp = x[j];
-                x[j] = x[j + 1];
-                x[j + 1] = temp;
+    public static int[] sortingAlgorithm2(int[] x) {
+        for (int i = 0; i < x.length; i++) {
+            for (int j = 0; j < x.length - 1; j++) {
+                if (x[j] > x[j + 1]) {
+                    int temp = x[j];
+                    x[j] = x[j + 1];
+                    x[j + 1] = temp;
+                }
             }
         }
+        return x;
     }
-    return x;
 }
 
 // —————————————————————————————————————————————————     Agent      ————————————————————————————————————————————————— //

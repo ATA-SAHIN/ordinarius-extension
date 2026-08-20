@@ -14,6 +14,9 @@ import {
 import { AppDispatch, RootState } from "../../redux/store";
 import { loadSession, saveCurrentSession } from "../../redux/thunks/session";
 import { varWithFallback } from "../../styles/theme";
+import HeaderButtonWithToolTip from "../gui/HeaderButtonWithToolTip";
+import { useNavigate } from "react-router-dom";
+import { PlusIcon, ClockIcon, EllipsisHorizontalIcon } from "@heroicons/react/24/outline";
 
 // Haven't set up theme colors for tabs yet
 // Will keep it simple and choose from existing ones. Comments show vars we could use
@@ -129,6 +132,7 @@ const TabBarSpace = styled.div`
 
 export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
   const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
   const currentSessionId = useSelector((state: RootState) => state.session.id);
   const currentSessionTitle = useSelector(
     (state: RootState) => state.session.title,
@@ -225,11 +229,16 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
     }
   };
 
+  const isSingleTab = tabs.length === 1;
+
   return (
     <TabBarContainer
       ref={ref}
       style={{
-        display: tabs.length === 1 ? "none" : "flex",
+        display: "flex",
+        borderBottom: isSingleTab ? `1px solid ${tabBorderVar}` : "none",
+        padding: isSingleTab ? "4px 8px" : "0",
+        alignItems: "center",
       }}
     >
       {tabs.map((tab) => (
@@ -244,24 +253,60 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
               handleTabClose(tab.id);
             }
           }}
+          style={isSingleTab ? {
+            border: "none",
+            backgroundColor: "transparent",
+            width: "100%",
+            maxWidth: "none",
+            height: "auto",
+            padding: "4px 8px",
+            color: "var(--vscode-editor-foreground)",
+            fontWeight: 500,
+            cursor: "default",
+          } : undefined}
         >
-          <TabTitle>{tab.title}</TabTitle>
+          <TabTitle style={isSingleTab ? { fontSize: "12px", opacity: 0.8 } : undefined}>
+            {tab.title}
+          </TabTitle>
+          
+            {isSingleTab && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <HeaderButtonWithToolTip text="New Chat" onClick={(e) => { e.stopPropagation(); handleNewTab(); }}>
+                <PlusIcon width={14} height={14} />
+              </HeaderButtonWithToolTip>
+              <HeaderButtonWithToolTip text="History" onClick={(e) => { e.stopPropagation(); navigate("/history"); }}>
+                <ClockIcon width={14} height={14} />
+              </HeaderButtonWithToolTip>
+              <HeaderButtonWithToolTip text="Options" onClick={(e) => { e.stopPropagation(); navigate("/config"); }}>
+                <EllipsisHorizontalIcon width={14} height={14} />
+              </HeaderButtonWithToolTip>
+            </div>
+          )}
+
           <CloseButton
-            /* disabled={tabs.length === 1} */
             onClick={(e) => {
               e.stopPropagation();
               handleTabClose(tab.id);
             }}
+            style={isSingleTab ? { visibility: 'visible', opacity: 1, marginLeft: '4px' } : undefined}
           >
-            <XMarkIcon width={12} height={12} />
+            <XMarkIcon width={14} height={14} />
           </CloseButton>
         </Tab>
       ))}
-      <TabBarSpace>
-        {/* <NewTabButton onClick={handleNewTab}>
-          <PlusIcon width={16} height={16} />
-        </NewTabButton> */}
-      </TabBarSpace>
+      {!isSingleTab && (
+        <TabBarSpace style={{ justifyContent: 'flex-end', alignItems: 'center', paddingRight: '8px', gap: '4px' }}>
+          <HeaderButtonWithToolTip text="New Chat" onClick={handleNewTab}>
+            <PlusIcon width={14} height={14} />
+          </HeaderButtonWithToolTip>
+          <HeaderButtonWithToolTip text="History" onClick={() => navigate("/history")}>
+            <ClockIcon width={14} height={14} />
+          </HeaderButtonWithToolTip>
+          <HeaderButtonWithToolTip text="Options" onClick={() => navigate("/config")}>
+            <EllipsisHorizontalIcon width={14} height={14} />
+          </HeaderButtonWithToolTip>
+        </TabBarSpace>
+      )}
     </TabBarContainer>
   );
 });

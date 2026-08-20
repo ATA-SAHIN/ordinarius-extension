@@ -15,10 +15,18 @@ import {
 import {
   addContextItemsAtIndex,
   newSession,
+  ordinariusRunTraceAppend,
+  ordinariusRunTraceBegin,
+  ordinariusRunTraceFinish,
   setHasReasoningEnabled,
+  setInactive,
   setIsSessionMetadataLoading,
   setMode,
 } from "../redux/slices/sessionSlice";
+import type { OrdinariusExecutionEvent } from "core/ordinarius/executionEvents";
+import { ORDINARIUS_EXECUTION_EVENT_VERSION } from "core/ordinarius/executionEvents";
+import { formatOrdinariusExecutionEventForTrace } from "../ordinarius/formatOrdinariusExecutionEvent";
+import { store } from "../redux/store";
 import { setTTSActive } from "../redux/slices/uiSlice";
 
 import { modelSupportsReasoning } from "core/llm/autodetect";
@@ -97,8 +105,8 @@ function ParallelListeners() {
       dispatch(
         setHasReasoningEnabled(
           supportsReasoning &&
-            !isReasoningDisabled &&
-            wasReasoningPreviouslyEnabled,
+          !isReasoningDisabled &&
+          wasReasoningPreviouslyEnabled,
         ),
       );
     },
@@ -225,6 +233,77 @@ function ParallelListeners() {
 
   useWebviewListener("setInactive", async () => {
     void dispatch(cancelStream());
+  });
+
+  useWebviewListener("ordinariusRunProgress", async (data) => {
+    const { ordinariusRunTrace } = store.getState().session;
+    const incomingCid = data.sessionCorrelationId;
+    const staleRunning =
+      ordinariusRunTrace.phase === "running" &&
+      !!incomingCid &&
+      !!ordinariusRunTrace.correlationId &&
+      ordinariusRunTrace.correlationId !== incomingCid;
+    if (ordinariusRunTrace.phase !== "running" || staleRunning) {
+      // Auto-start (or supersede a stuck prior correlation) when viewPane
+      // events arrive before/without streamNormalInput's begin.
+      dispatch(ordinariusRunTraceBegin({ correlationId: incomingCid }));
+    }
+    // Accept all events when running — the viewPane is the single source of truth
+    // for sessionCorrelationId, and its value may differ from the GUI's session.id
+    // (e.g. when envelope extraction falls back to 'agent-run').
+    // Previously this strict check dropped ALL tool lifecycle events.
+    const payload = data as {
+      sessionCorrelationId: string;
+      event?: OrdinariusExecutionEvent;
+      content?: string;
+    };
+    const ev: OrdinariusExecutionEvent | null = payload.event
+      ? payload.event
+      : payload.content
+        ? {
+          v: ORDINARIUS_EXECUTION_EVENT_VERSION,
+          type: "orchestration.log",
+          message: payload.content,
+        }
+        : null;
+    if (!ev) {
+      return;
+    }
+    dispatch(
+      ordinariusRunTraceAppend({
+        correlationId: data.sessionCorrelationId,
+        event: ev,
+      }),
+    );
+    // Host / inject may signal completion via event type (keeps Thought clock honest).
+    const evType = String((ev as { type?: string }).type || "");
+    if (
+      evType === "run.complete" ||
+      evType === "orchestration.done" ||
+      (ev as { phase?: string }).phase === "complete"
+    ) {
+      dispatch(
+        ordinariusRunTraceFinish({
+          correlationId: data.sessionCorrelationId,
+          ok: (ev as { ok?: boolean }).ok !== false,
+        }),
+      );
+      dispatch(setInactive());
+    }
+  });
+
+  useWebviewListener("ordinariusRunTraceFinish", async (data) => {
+    dispatch(
+      ordinariusRunTraceFinish({
+        correlationId:
+          data?.correlationId ||
+          store.getState().session.ordinariusRunTrace.correlationId ||
+          "session-unknown",
+        ok: data?.ok !== false,
+      }),
+    );
+    // Host finish must also clear the Lump "Generating…" notch.
+    dispatch(setInactive());
   });
 
   useWebviewListener("loadAgentSession", async (data) => {

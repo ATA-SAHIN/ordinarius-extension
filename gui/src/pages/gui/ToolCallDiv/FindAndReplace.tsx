@@ -3,7 +3,6 @@ import { ApplyState } from "core";
 import { trimEmptyLines } from "core/edit/searchAndReplace/findAndReplaceUtils";
 import { executeFindAndReplace } from "core/edit/searchAndReplace/performReplace";
 import { EditOperation } from "core/tools/definitions/multiEdit";
-import { renderContextItems } from "core/util/messageContent";
 import { getLastNPathParts, getUriPathBasename } from "core/util/uri";
 import { diffLines } from "diff";
 import { useContext, useMemo, useState } from "react";
@@ -16,7 +15,6 @@ import {
   selectToolCallById,
 } from "../../../redux/selectors/selectToolCalls";
 import { cn } from "../../../util/cn";
-import { getStatusIcon } from "./utils";
 
 interface FindAndReplaceDisplayProps {
   fileUri?: string; // Added during args preprocessing
@@ -182,27 +180,7 @@ export function FindAndReplaceDisplay({
     return { added, removed };
   }, [diffResult?.diff]);
 
-  const statusIcon = useMemo(() => {
-    const status = toolCallState?.status;
-    if (status) {
-      return (
-        <div
-          className={`mr-1 h-4 w-4 flex-shrink-0 ${toolCallState.output ? "cursor-pointer" : ""}`}
-          onClick={(e) => {
-            if (toolCallState.output) {
-              e.stopPropagation();
-              ideMessenger.post("showVirtualFile", {
-                name: "Edit output",
-                content: renderContextItems(toolCallState.output),
-              });
-            }
-          }}
-        >
-          {getStatusIcon(status)}
-        </div>
-      );
-    }
-  }, [toolCallState?.status, toolCallState?.output]);
+  // No per-card green ✓ — chevron + +/- stats is enough (Cursor-style).
 
   // Unified container component that always renders the same structure
   const renderContainer = (content: React.ReactNode) => (
@@ -215,7 +193,6 @@ export function FindAndReplaceDisplay({
       >
         <div className="flex min-w-0 flex-1 flex-row items-center gap-2 text-xs">
           <div className="flex min-w-0 flex-row items-center">
-            {statusIcon}
             <ChevronDownIcon
               data-testid="toggle-find-and-replace-diff"
               className={`text-lightgray h-3.5 w-3.5 flex-shrink-0 cursor-pointer select-none transition-all hover:brightness-125 ${
@@ -236,7 +213,9 @@ export function FindAndReplaceDisplay({
           <DiffStats added={diffStats.added} removed={diffStats.removed} />
         </div>
 
-        {applyState && (
+        {/* When apply is already in the Changes strip (status done), Accept/Reject
+            belong there only — don't duplicate under every diff card. */}
+        {applyState && applyState.status !== "done" && (
           <ApplyActions
             onClickAccept={() => {
               ideMessenger.post(`acceptDiff`, {

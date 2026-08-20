@@ -50,6 +50,7 @@ import Ollama from "./Ollama";
 import OpenAI from "./OpenAI";
 import OpenRouter from "./OpenRouter";
 import OpenWebUI from "./OpenWebUI";
+import Ordinarius from "./Ordinarius";
 import OVHcloud from "./OVHcloud";
 import { Relace } from "./Relace";
 import Replicate from "./Replicate";
@@ -89,6 +90,7 @@ export const LLMClasses = [
   LlamaCpp,
   OpenAI,
   OpenWebUI,
+  Ordinarius,
   OVHcloud,
   Lemonade,
   LMStudio,

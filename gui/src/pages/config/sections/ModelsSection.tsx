@@ -81,23 +81,14 @@ export function ModelsSection() {
           }
           description={
             <span>
-              Used in Chat, Plan, Agent mode (
-              <a
-                href="https://docs.continue.dev/features/chat/quick-start"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-inherit underline hover:brightness-125"
-              >
-                Learn more
-              </a>
-              )
+              Used in Chat, Plan, Agent mode
             </span>
           }
           models={config.modelsByRole.chat}
           selectedModel={config.selectedModelByRole.chat ?? undefined}
           onSelect={(model) => handleRoleUpdate("chat", model)}
           onConfigure={handleConfigureModel}
-          setupURL="https://docs.continue.dev/chat/model-setup"
+          setupURL="#"
         />
 
         <Divider />
@@ -107,23 +98,14 @@ export function ModelsSection() {
           displayName="Autocomplete"
           description={
             <span>
-              Used in inline code completions as you type (
-              <a
-                href="https://docs.continue.dev/features/autocomplete/quick-start"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-inherit underline hover:brightness-125"
-              >
-                Learn more
-              </a>
-              )
+              Used in inline code completions as you type
             </span>
           }
           models={config.modelsByRole.autocomplete}
           selectedModel={config.selectedModelByRole.autocomplete ?? undefined}
           onSelect={(model) => handleRoleUpdate("autocomplete", model)}
           onConfigure={handleConfigureModel}
-          setupURL="https://docs.continue.dev/autocomplete/model-setup"
+          setupURL="#"
         />
 
         {/* Jetbrains has a model selector inline */}
@@ -140,23 +122,14 @@ export function ModelsSection() {
               }
               description={
                 <span>
-                  Used to transform a selected section of code (
-                  <a
-                    href="https://docs.continue.dev/features/edit/quick-start"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-inherit underline hover:brightness-125"
-                  >
-                    Learn more
-                  </a>
-                  )
+                  Used to transform a selected section of code
                 </span>
               }
               models={config.modelsByRole.edit}
               selectedModel={config.selectedModelByRole.edit ?? undefined}
               onSelect={(model) => handleRoleUpdate("edit", model)}
               onConfigure={handleConfigureModel}
-              setupURL="https://docs.continue.dev/edit/model-setup"
+              setupURL="#"
             />
           </>
         )}
@@ -178,7 +151,7 @@ export function ModelsSection() {
               selectedModel={config.selectedModelByRole.apply ?? undefined}
               onSelect={(model) => handleRoleUpdate("apply", model)}
               onConfigure={handleConfigureModel}
-              setupURL="https://docs.continue.dev/customize/model-roles/apply"
+              setupURL="#"
             />
 
             <Divider />
@@ -191,7 +164,7 @@ export function ModelsSection() {
               selectedModel={config.selectedModelByRole.embed ?? undefined}
               onSelect={(model) => handleRoleUpdate("embed", model)}
               onConfigure={handleConfigureModel}
-              setupURL="https://docs.continue.dev/customize/model-roles/embeddings"
+              setupURL="#"
             />
 
             <Divider />
@@ -204,7 +177,7 @@ export function ModelsSection() {
               selectedModel={config.selectedModelByRole.rerank ?? undefined}
               onSelect={(model) => handleRoleUpdate("rerank", model)}
               onConfigure={handleConfigureModel}
-              setupURL="https://docs.continue.dev/customize/model-roles/reranking"
+              setupURL="#"
             />
           </div>
         </Toggle>

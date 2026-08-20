@@ -21,8 +21,6 @@ const esbuildConfig = {
     "canvas",
     "bufferutil",
     "utf-8-validate",
-    "@continuedev/fetch",
-    "@continuedev/config-types",
   ],
   format: "cjs",
   platform: "node",
@@ -55,7 +53,7 @@ const esbuildConfig = {
             } catch (e) {
               console.error("Failed to write esbuild meta file", e);
             }
-            
+
             // Copy tree-sitter.wasm to out directory
             try {
               const wasmSource = path.join(__dirname, "../../../core/vendor/tree-sitter.wasm");
@@ -69,7 +67,7 @@ const esbuildConfig = {
             } catch (e) {
               console.error("Failed to copy tree-sitter.wasm", e);
             }
-            
+
             console.log("VS Code Extension esbuild complete"); // used verbatim in vscode tasks to detect completion
           }
         });

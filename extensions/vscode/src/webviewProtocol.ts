@@ -5,7 +5,7 @@ import { Telemetry } from "core/util/posthog";
 import { v4 as uuidv4 } from "uuid";
 import * as vscode from "vscode";
 
-import { IMessenger } from "../../../continue-dev/core/protocol/messenger";
+import { IMessenger } from "core/protocol/messenger";
 
 import { handleLLMError } from "./util/errorHandling";
 

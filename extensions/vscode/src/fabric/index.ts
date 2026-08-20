@@ -23,11 +23,8 @@ export {
 
 // Re-export message types and Arrow utils from shared package
 export {
-  encodeRagResults,
-  decodeRagResults,
-  encodeWithArrow,
-  decodeWithArrow,
-  ARROW_THRESHOLD,
+  encodeMmapRagResults as encodeRagResults,
+  decodeMmapRagResults as decodeRagResults,
 } from "@mpra/shared-mmap";
 export { MessageType } from "@mpra/shared-mmap";
 export {

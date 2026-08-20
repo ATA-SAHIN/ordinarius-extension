@@ -11,6 +11,7 @@ import History from "./pages/history";
 import Stats from "./pages/stats";
 import ThemePage from "./styles/ThemePage";
 import { ROUTES } from "./util/navigation";
+import OpenClawPanel from "./pages/openclaw/OpenClawPanel";
 
 const router = createMemoryRouter(
   [
@@ -43,10 +44,15 @@ const router = createMemoryRouter(
           path: ROUTES.THEME,
           element: <ThemePage />,
         },
+        {
+          path: "/openclaw",
+          element: <div className="h-full w-full bg-vsc-background overflow-hidden"><OpenClawPanel /></div>,
+        },
       ],
     },
   ],
   {
+    initialEntries: [window.location.pathname || "/"],
     future: {
       // @ts-expect-error - v7_startTransition is valid in react-router-dom@6.30.3 but types are outdated
       v7_startTransition: true,

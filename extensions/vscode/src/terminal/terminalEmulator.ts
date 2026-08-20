@@ -105,26 +105,28 @@ export class CapturedTerminal {
   }
 
   async runCommand(command: string): Promise<string> {
-    if (this.commandQueue.length === 0) {
-      return new Promise(async (resolve, reject) => {
-        this.commandQueue.push([command, resolve]);
+    return new Promise((resolve, reject) => {
+      this.commandQueue.push([command, resolve]);
+      this.processQueue();
+    });
+  }
 
-        while (this.commandQueue.length > 0) {
-          const [command, resolve] = this.commandQueue.shift()!;
+  private async processQueue() {
+    if (this.isBusy) return;
+    this.isBusy = true;
 
-          // Refresh the command prompt string every time in case it changes
-          await this.refreshCommandPromptString();
+    while (this.commandQueue.length > 0) {
+      const [command, resolve] = this.commandQueue.shift()!;
 
-          this.terminal.sendText(command);
-          const output = await this.waitForCommandToFinish();
-          resolve(output);
-        }
-      });
-    } else {
-      return new Promise((resolve, reject) => {
-        this.commandQueue.push([command, resolve]);
-      });
+      // Refresh the command prompt string every time in case it changes
+      await this.refreshCommandPromptString();
+
+      this.terminal.sendText(command);
+      const output = await this.waitForCommandToFinish();
+      resolve(output);
     }
+    
+    this.isBusy = false;
   }
 
   private readonly writeEmitter: vscode.EventEmitter<string>;
@@ -162,9 +164,15 @@ export class CapturedTerminal {
     return this.commandPromptString;
   }
 
+  public isBusy: boolean = false;
+
+  public setOnCommandOutput(callback?: (output: string) => void) {
+    this.onCommandOutput = callback;
+  }
+
   constructor(
     options: { name: string } & Partial<vscode.ExtensionTerminalOptions>,
-    private readonly onCommandOutput?: (output: string) => void,
+    private onCommandOutput?: (output: string) => void,
   ) {
     // this.shellCmd = "bash"; // getDefaultShell();
     this.shellCmd = getDefaultShell();

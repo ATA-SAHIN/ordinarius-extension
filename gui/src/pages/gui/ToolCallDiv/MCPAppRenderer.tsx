@@ -4,10 +4,8 @@ import {
   PostMessageTransport,
 } from "@modelcontextprotocol/ext-apps";
 
-import {
-  AppBridge,
-  buildAllowAttribute,
-} from "@modelcontextprotocol/ext-apps/app-bridge";
+// @ts-ignore
+import { AppBridge, buildAllowAttribute } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { ToolCallState } from "core";
 import { getToolNameFromMCPServer } from "core/tools/mcpToolName";
 import { generateOpenAIToolCallId } from "core/tools/systemMessageTools/systemToolUtils";

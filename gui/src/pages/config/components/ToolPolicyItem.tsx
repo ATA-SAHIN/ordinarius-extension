@@ -6,9 +6,10 @@ import {
 } from "@heroicons/react/24/outline";
 import { Tool } from "core";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Tooltip } from "react-tooltip";
+import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { ToolTip } from "../../../components/gui/Tooltip";
 import {
   Listbox,
@@ -24,10 +25,12 @@ interface ToolPolicyItemProps {
   tool: Tool;
   duplicatesDetected: boolean;
   isGroupEnabled: boolean;
+  agentId?: string;
 }
 
 export function ToolPolicyItem(props: ToolPolicyItemProps) {
   const dispatch = useDispatch();
+  const ideMessenger = useContext(IdeMessengerContext);
   const policy = useAppSelector(
     (state) => state.ui.toolSettings[props.tool.function.name],
   );
@@ -39,6 +42,19 @@ export function ToolPolicyItem(props: ToolPolicyItemProps) {
       dispatch(addTool(props.tool));
     }
   }, [props.tool.function.name, policy]);
+
+  useEffect(() => {
+    if (props.agentId && typeof (props.tool as any).enabled === "boolean") {
+      const isBackendEnabled = (props.tool as any).enabled;
+      const isUiEnabled = policy !== "disabled";
+      
+      if (isBackendEnabled && !isUiEnabled) {
+        dispatch(setToolPolicy({ toolName: props.tool.function.name, policy: "allowedWithoutPermission" }));
+      } else if (!isBackendEnabled && isUiEnabled && policy) {
+        dispatch(setToolPolicy({ toolName: props.tool.function.name, policy: "disabled" }));
+      }
+    }
+  }, [props.agentId, (props.tool as any).enabled, policy, dispatch]);
 
   const parameters = useMemo(() => {
     if (props.tool.function.parameters?.properties) {
@@ -122,12 +138,24 @@ export function ToolPolicyItem(props: ToolPolicyItemProps) {
               value={disabled || policy === "disabled" ? "disabled" : policy}
               onChange={(newPolicy) => {
                 if (!disabled && newPolicy !== policy) {
-                  dispatch(
-                    setToolPolicy({
+                    dispatch(
+                      setToolPolicy({
+                        toolName: props.tool.function.name,
+                        policy: newPolicy as ToolPolicy,
+                      })
+                    );
+                  if (props.agentId) {
+                    ideMessenger.request("openclaw/toggleTool", {
+                      agentId: props.agentId,
                       toolName: props.tool.function.name,
-                      policy: newPolicy as ToolPolicy,
-                    }),
-                  );
+                      enabled: newPolicy !== "disabled",
+                    }).then((response: any) => {
+                      const res = response?.status === 'success' ? response.content : response;
+                      if (res && res.success === false) {
+                        console.error("Failed to toggle tool in backend", res.error);
+                      }
+                    });
+                  }
                 }
               }}
               disabled={disabled}

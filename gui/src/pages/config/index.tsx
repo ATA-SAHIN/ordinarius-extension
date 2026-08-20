@@ -20,7 +20,7 @@ function ConfigPage() {
 
   const allTabs = getAllTabs();
   const shouldRenderOrgInfo =
-    session && organizations.length > 1 && !isOnPremSession(session);
+    session && organizations?.length > 1 && !isOnPremSession(session);
 
   const handleTabClick = (tabId: string) => {
     if (tabId === "back") {
@@ -94,7 +94,6 @@ function ConfigPage() {
           <div className="space-y-6 px-4 py-4">
             {allTabs.find((tab) => tab.id === activeTab)?.component}
           </div>
-          <CliInstallBanner permanentDismissal={true} />
         </div>
       </div>
     </div>

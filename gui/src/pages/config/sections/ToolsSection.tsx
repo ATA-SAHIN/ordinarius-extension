@@ -13,7 +13,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { MCPConnectionStatus, MCPServerStatus } from "core";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import Alert from "../../../components/gui/Alert";
 import { ToolTip } from "../../../components/gui/Tooltip";
 import { useEditBlock } from "../../../components/mainInput/Lump/useEditBlock";
@@ -30,9 +30,11 @@ import { useAuth } from "../../../context/Auth";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { updateConfig } from "../../../redux/slices/configSlice";
+import { setToolPolicy } from "../../../redux/slices/uiSlice";
 import { selectCurrentOrg } from "../../../redux/slices/profilesSlice";
 import { ConfigHeader } from "../components/ConfigHeader";
 import { ToolPoliciesGroup } from "../components/ToolPoliciesGroup";
+import { SkillsSection } from "./SkillsSection";
 
 interface MCPServerStatusProps {
   allToolsOff: boolean;
@@ -415,6 +417,7 @@ export function ToolsSection() {
   );
   const { selectedProfile } = useAuth();
   const ideMessenger = useContext(IdeMessengerContext);
+  const dispatch = useAppDispatch();
   const disableMcp = currentOrg?.policy?.allowMcpServers === false;
   const isLocal = selectedProfile?.profileType === "local";
 
@@ -431,6 +434,55 @@ export function ToolsSection() {
       Object.entries(counts).map(([k, v]) => [k, v > 1]),
     );
   }, [availableTools]);
+
+  const [agentsList, setAgentsList] = useState<{ id: string; name: string; isDefault?: boolean; toolsConfig?: any }[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("coder");
+  const [openClawCatalogGroups, setOpenClawCatalogGroups] = useState<any[]>([]);
+
+  useEffect(() => {
+    (ideMessenger.request as any)("openclaw/listAgents", undefined).then((res: any) => {
+      const agentsArray = Array.isArray(res) ? res : (res?.content || res?.agents || []);
+      if (agentsArray && agentsArray.length > 0) {
+        setAgentsList(agentsArray);
+        const coder = agentsArray.find((a: any) => a.id === "coder");
+        if (coder) {
+          if (selectedAgentId !== coder.id) setSelectedAgentId(coder.id);
+        } else {
+          // Fallback to the first agent if coder is not found
+          if (selectedAgentId !== agentsArray[0].id) setSelectedAgentId(agentsArray[0].id);
+        }
+      }
+    }).catch((e: any) => console.error(e));
+  }, [ideMessenger]);
+
+  useEffect(() => {
+    if (!selectedAgentId) return;
+    (ideMessenger.request as any)("openclaw/getToolsCatalog", { agentId: selectedAgentId, includePlugins: false }).then((res: any) => {
+      console.log("[ToolsSection] openclaw/getToolsCatalog response:", res);
+      const payload = res?.content || res || {};
+      console.log("[ToolsSection] openclaw/getToolsCatalog payload:", payload);
+      if (payload && payload.groups) {
+        setOpenClawCatalogGroups(payload.groups);
+
+        // Two-way sync: apply agent's deny list to UI toggle states
+        const denyList: string[] = payload.denyList || [];
+        const denySet = new Set(denyList);
+        const allToolIds = (payload.groups as any[]).flatMap((g: any) => g.tools.map((t: any) => t.id));
+        for (const toolId of allToolIds) {
+          if (denySet.has(toolId)) {
+            dispatch(setToolPolicy({ toolName: toolId, policy: "disabled" }));
+          } else {
+            dispatch(setToolPolicy({ toolName: toolId, policy: "allowedWithoutPermission" }));
+          }
+        }
+      } else {
+        setOpenClawCatalogGroups([]);
+      }
+    }).catch((e: any) => {
+      console.error("[ToolsSection] Failed to get tools catalog:", e);
+      setOpenClawCatalogGroups([]);
+    });
+  }, [selectedAgentId, ideMessenger, dispatch]);
 
   const mergedBlocks = useMemo(() => {
     const parsed = selectedProfile?.rawYaml
@@ -481,7 +533,7 @@ export function ToolsSection() {
     <>
       <ConfigHeader
         title="Tools"
-        subtext="Manage MCP servers and tool policies"
+        subtext="Manage IDE tools, ClawHub integrations, and custom MCP servers"
         className="mb-2"
       />
       {!!availableToolsMessage && (
@@ -491,18 +543,78 @@ export function ToolsSection() {
           </Alert>
         </div>
       )}
-      <div className="mb-4 space-y-6">
+
+      {/* --- Agent Selector --- */}
+      {agentsList.length > 0 && (
+        <div className="mb-6 flex items-center justify-between rounded-md border border-border bg-[#18181b] px-4 py-2.5">
+          <div className="flex items-center gap-3 w-1/2">
+            <span className="text-[13px] font-semibold text-gray-300">Agent:</span>
+            <div className="flex-1 max-w-[250px]">
+              <Listbox value={selectedAgentId} onChange={setSelectedAgentId}>
+                <ListboxButton className="w-full flex items-center justify-between rounded bg-[#27272a] border border-border/40 px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-surface-hover">
+                  <span>
+                    {agentsList.find((a) => a.id === selectedAgentId)?.name || selectedAgentId}
+                    {agentsList.find((a) => a.id === selectedAgentId)?.isDefault ? " (default)" : ""}
+                  </span>
+                  <ChevronDownIcon className="h-3 w-3 text-gray-400" />
+                </ListboxButton>
+                <ListboxOptions className="min-w-0 z-50">
+                  {agentsList.map((agent) => (
+                    <ListboxOption key={agent.id} value={agent.id}>
+                      {agent.name}
+                    </ListboxOption>
+                  ))}
+                </ListboxOptions>
+              </Listbox>
+            </div>
+          </div>
+          <span className="text-[13px] italic text-description-muted text-right">
+            Tool permissions apply to the selected agent
+          </span>
+        </div>
+      )}
+
+      <div className="mb-6 space-y-6">
         <ToolPoliciesGroup
           showIcon={false}
           groupName={BUILT_IN_GROUP_NAME}
-          displayName={"Built-in Tools"}
+          displayName={"Ordinarius IDE Tools (Local)"}
           allToolsOff={allToolsOff}
           duplicateDetection={duplicateDetection}
         />
+
+        {openClawCatalogGroups.length > 0 && (
+          <ToolPoliciesGroup
+            showIcon={false}
+            groupName="openclaw-tools"
+            displayName="OpenClaw Tools (ClawHub)"
+            allToolsOff={allToolsOff}
+            duplicateDetection={duplicateDetection}
+            agentId={selectedAgentId}
+            toolsOverride={openClawCatalogGroups.flatMap(group =>
+              group.tools.map((t: any) => ({
+                type: "function",
+                displayTitle: t.label || t.id,
+                wouldLikeTo: `use ${t.id}`,
+                isCurrently: `using ${t.id}`,
+                hasAlready: `used ${t.id}`,
+                readonly: false,
+                function: {
+                  name: t.id,
+                  description: `[${group.label}] ${t.description || ""}`,
+                  parameters: {}
+                }
+              }))
+            )}
+          />
+        )}
+
+        {/* --- OpenClaw Skills --- */}
+        <SkillsSection selectedAgentId={selectedAgentId} allToolsOff={allToolsOff} />
+        
         <ConfigHeader
           className="pr-2"
           title="MCP Servers"
-          variant="sm"
           onAddClick={handleAddMcpServer}
           addButtonTooltip="Add MCP server"
           showAddButton={!disableMcp}

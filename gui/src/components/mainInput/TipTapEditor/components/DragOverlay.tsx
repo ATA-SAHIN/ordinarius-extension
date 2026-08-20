@@ -10,22 +10,26 @@ export const DragOverlay: React.FC<DragOverlayProps> = ({ show, setShow }) => {
   useEffect(() => {
     const overListener = (event: DragEvent) => {
       if (event.shiftKey) return;
+      event.preventDefault();
       setShow(true);
     };
-    window.addEventListener("dragover", overListener);
+    document.addEventListener("dragenter", overListener);
+    document.addEventListener("dragover", overListener);
 
     const leaveListener = (event: DragEvent) => {
+      event.preventDefault();
       if (event.shiftKey) {
         setShow(false);
       } else {
         setTimeout(() => setShow(false), 2000);
       }
     };
-    window.addEventListener("dragleave", leaveListener);
+    document.addEventListener("dragleave", leaveListener);
 
     return () => {
-      window.removeEventListener("dragover", overListener);
-      window.removeEventListener("dragleave", leaveListener);
+      document.removeEventListener("dragenter", overListener);
+      document.removeEventListener("dragover", overListener);
+      document.removeEventListener("dragleave", leaveListener);
     };
   }, []);
 
@@ -34,7 +38,7 @@ export const DragOverlay: React.FC<DragOverlayProps> = ({ show, setShow }) => {
   return (
     <>
       <HoverDiv />
-      <HoverTextDiv>Hold ⇧ to drop image</HoverTextDiv>
+      <HoverTextDiv>Drop file to attach</HoverTextDiv>
     </>
   );
 };

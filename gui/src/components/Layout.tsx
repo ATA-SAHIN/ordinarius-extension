@@ -10,6 +10,7 @@ import TelemetryProviders from "../hooks/TelemetryProviders";
 import { useWebviewListener } from "../hooks/useWebviewListener";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
 import { setCodeToEdit } from "../redux/slices/editState";
+import { newSession } from "../redux/slices/sessionSlice";
 import { setDialogMessage, setShowDialog } from "../redux/slices/uiSlice";
 import { enterEdit, exitEdit } from "../redux/thunks/edit";
 import { saveCurrentSession } from "../redux/thunks/session";
@@ -53,6 +54,7 @@ const Layout = () => {
 
   const showDialog = useAppSelector((state) => state.ui.showDialog);
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
+  const historyLength = useAppSelector((store) => store.session.history?.length ?? 0);
   const isHome =
     location.pathname === ROUTES.HOME ||
     location.pathname === ROUTES.HOME_INDEX;
@@ -64,7 +66,7 @@ const Layout = () => {
         undefined,
       );
       response.status === "success" &&
-        setShowStagingIndicator(response.content.AUTH_TYPE.includes("staging"));
+        setShowStagingIndicator(response.content?.AUTH_TYPE?.includes("staging") ?? false);
     })();
   }, []);
 
@@ -74,6 +76,10 @@ const Layout = () => {
       navigate(ROUTES.HOME);
       if (isInEdit) {
         await dispatch(exitEdit({}));
+      } else if (historyLength === 0) {
+        // Session is empty — saveCurrentSession would return early,
+        // so dispatch newSession() directly to ensure the UI resets.
+        dispatch(newSession());
       } else {
         await dispatch(
           saveCurrentSession({
@@ -83,7 +89,7 @@ const Layout = () => {
         );
       }
     },
-    [isInEdit],
+    [isInEdit, historyLength],
   );
 
   useWebviewListener(

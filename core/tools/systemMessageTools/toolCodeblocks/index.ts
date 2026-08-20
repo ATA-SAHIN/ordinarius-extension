@@ -3,16 +3,12 @@ import { SystemMessageToolsFramework } from "../types";
 import { handleToolCallBuffer } from "./parseSystemToolCall";
 
 export class SystemMessageToolCodeblocksFramework
-  implements SystemMessageToolsFramework
-{
+  implements SystemMessageToolsFramework {
   // Poor models are really bad at following instructions, alternate starts allowed:
   // Also support JSON format for models like qwen2.5-coder that output raw JSON
   acceptedToolCallStarts: [string, string][] = [
     ["```tool\n", "```tool\n"],
     ["tool_name:", "```tool\nTOOL_NAME:"],
-    ['{"name":', "JSON_TOOL_CALL:"], // Bare JSON tool call
-    ['{ "name":', "JSON_TOOL_CALL:"], // JSON with space
-    ['{"name" :', "JSON_TOOL_CALL:"], // JSON with space before colon
     ["```json", "JSON_CODEBLOCK:"], // JSON code block - will be parsed further
   ];
 

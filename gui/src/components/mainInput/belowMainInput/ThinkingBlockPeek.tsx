@@ -1,11 +1,10 @@
 // src/components/ThinkingBlockPeek.tsx
 import { ChevronDownIcon } from "@heroicons/react/24/outline";
-import { ChevronUpIcon } from "@heroicons/react/24/solid";
 import { ChatHistoryItem } from "core";
 import { useEffect, useState } from "react";
 import styled from "styled-components";
 
-import { AnimatedEllipsis } from "../../AnimatedEllipsis";
+import { ShimmerText } from "../../AnimatedEllipsis";
 import StyledMarkdownPreview from "../../StyledMarkdownPreview";
 import { Button } from "../../ui";
 
@@ -61,29 +60,33 @@ function ThinkingBlockPeek({
         <div>
           <Button
             variant="outline"
-            className="text-description flex-0 border-border m-0 mb-2 flex min-w-0 cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-solid px-3 text-xs transition-colors duration-200 ease-in-out hover:brightness-125"
+            className="text-description flex-0 border-border/70 m-0 mb-2 flex min-w-0 cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-solid px-3 py-1 text-xs transition-all duration-200 ease-in-out hover:border-description hover:bg-input/60"
             data-testid="thinking-block-peek"
             aria-expanded={open}
             aria-controls={`thinking-block-content-${index}`}
             onClick={() => setOpen(!open)}
           >
+            <span aria-hidden="true" className="shrink-0 text-[13px] leading-none">
+              💭
+            </span>
             {inProgress ? (
-              <span>
-                {redactedThinking ? "Redacted Thinking" : "Thinking"}
-                <AnimatedEllipsis />
-              </span>
+              <ShimmerText>
+                {redactedThinking ? "Thinking (redacted)" : "Thinking"}
+              </ShimmerText>
             ) : redactedThinking ? (
-              "Redacted Thinking"
+              <span>Thought process (redacted)</span>
             ) : (
-              "Thought" +
-              (elapsedTime ? ` for ${elapsedTime}` : "") +
-              (tokens ? ` (${tokens} tokens)` : "")
+              <span>
+                Thought process
+                {elapsedTime ? ` · ${elapsedTime}` : ""}
+                {tokens ? ` · ${tokens} tokens` : ""}
+              </span>
             )}
-            {open ? (
-              <ChevronUpIcon className="h-3 w-3" />
-            ) : (
-              <ChevronDownIcon className="h-3 w-3" />
-            )}
+            <ChevronDownIcon
+              className={`h-3 w-3 shrink-0 transition-transform duration-200 ease-in-out ${
+                open ? "rotate-180" : "rotate-0"
+              }`}
+            />
           </Button>
         </div>
         <div

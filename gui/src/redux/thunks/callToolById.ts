@@ -11,6 +11,7 @@ import {
   setInactive,
   setToolCallCalling,
   updateToolCallOutput,
+  ordinariusRunTraceAppend,
 } from "../slices/sessionSlice";
 import { ThunkApiType } from "../store";
 import { findToolCallById, logToolUsage } from "../util";
@@ -53,6 +54,19 @@ export const callToolById = createAsyncThunk<
   dispatch(
     setToolCallCalling({
       toolCallId,
+    }),
+  );
+
+  dispatch(
+    ordinariusRunTraceAppend({
+      correlationId: state.session.id,
+      event: {
+        v: 1,
+        type: "tool.lifecycle",
+        phase: "start",
+        toolId: toolCallId,
+        toolName: toolCallState.toolCall.function.name,
+      },
     }),
   );
 
@@ -147,11 +161,33 @@ export const callToolById = createAsyncThunk<
           toolCallId,
         }),
       );
+      dispatch(
+        ordinariusRunTraceAppend({
+          correlationId: state.session.id,
+          event: {
+            v: 1,
+            type: "tool.lifecycle",
+            phase: "error",
+            toolId: toolCallId,
+          },
+        }),
+      );
     } else {
       logToolUsage(toolCallState, true, true, extra.ideMessenger, output);
       dispatch(
         acceptToolCall({
           toolCallId,
+        }),
+      );
+      dispatch(
+        ordinariusRunTraceAppend({
+          correlationId: state.session.id,
+          event: {
+            v: 1,
+            type: "tool.lifecycle",
+            phase: "end",
+            toolId: toolCallId,
+          },
         }),
       );
     }

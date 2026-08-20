@@ -32,7 +32,7 @@ const MAX_LENGTH = 70;
 // Enhanced search result interface for intelligent sorting
 interface EnhancedSearchResult
   extends SearchResult,
-    Omit<ContextSubmenuItemWithProvider, "id"> {
+  Omit<ContextSubmenuItemWithProvider, "id"> {
   sortPriority: number;
   matchQuality: number;
 }
@@ -181,8 +181,8 @@ export const SubmenuContextProvidersProvider = ({
     const refreshOpenFiles = async () => {
       if (!isMounted) return;
 
-      const openFiles = await ideMessenger.ide.getOpenFiles();
-      const workspaceDirs = await ideMessenger.ide.getWorkspaceDirs();
+      const openFiles = (await ideMessenger.ide.getOpenFiles()) || [];
+      const workspaceDirs = (await ideMessenger.ide.getWorkspaceDirs()) || [];
       const withUniquePaths = getShortestUniqueRelativeUriPaths(
         openFiles,
         workspaceDirs,
@@ -476,7 +476,7 @@ export const SubmenuContextProvidersProvider = ({
                   ? true
                   : providers === "dependsOnIndexing"
                     ? description.dependsOnIndexing &&
-                      description.dependsOnIndexing?.length > 0
+                    description.dependsOnIndexing?.length > 0
                     : providers.includes(description.title);
 
               if (!refreshProvider) {

@@ -6,6 +6,7 @@
  */
 
 import { streamResponse } from "@continuedev/fetch";
+import type { OrdinariusStreamEnvelope } from "../../ordinarius/expertSession";
 import { ChatMessage, CompletionOptions, LLMOptions, Tool } from "../../index.js";
 import { renderChatMessage } from "../../util/messageContent.js";
 import { BaseLLM } from "../index.js";
@@ -42,6 +43,8 @@ interface OpenAIChatCompletionRequest {
   frequency_penalty?: number;
   tools?: Tool[];
   tool_choice?: "auto" | "none" | { type: "function"; function: { name: string } };
+  /** Extension field — Open WebUI / Ordinarius Lab validates server-side */
+  ordinarius?: OrdinariusStreamEnvelope;
 }
 
 // OpenAI-compatible streaming response chunk
@@ -77,8 +80,8 @@ export interface OrdinariusOptions extends LLMOptions {
 class Ordinarius extends BaseLLM {
   static providerName = "ordinarius";
   static defaultOptions: Partial<OrdinariusOptions> = {
-    apiBase: "http://localhost:8080/api",
-    model: "qwen2.5-coder:7b",
+    apiBase: "http://localhost:18789",
+    model: "qwen3.5:9b",
   };
 
   constructor(options: OrdinariusOptions) {
@@ -90,7 +93,7 @@ class Ordinarius extends BaseLLM {
   }
 
   private getEndpoint(path: string): URL {
-    let base = this.apiBase || "http://localhost:8080/api";
+    let base = this.apiBase || "http://localhost:18789";
 
     // Binary compatibility: replace localhost with 127.0.0.1
     if (process.env.IS_BINARY) {
@@ -148,6 +151,10 @@ class Ordinarius extends BaseLLM {
     if (options.tools && options.tools.length > 0) {
       request.tools = options.tools;
       request.tool_choice = "auto";
+    }
+
+    if ("ordinariusEnvelope" in options && options.ordinariusEnvelope) {
+      request.ordinarius = options.ordinariusEnvelope;
     }
 
     return request;
@@ -216,7 +223,7 @@ class Ordinarius extends BaseLLM {
               const chunk = JSON.parse(jsonStr) as OpenAIChatCompletionChunk;
 
               const delta = chunk.choices[0]?.delta;
-              
+
               // Handle content delta
               if (delta?.content) {
                 yield {
@@ -229,7 +236,7 @@ class Ordinarius extends BaseLLM {
               if (delta?.tool_calls) {
                 for (const toolCallDelta of delta.tool_calls) {
                   const index = toolCallDelta.index;
-                  
+
                   if (!toolCallsInProgress.has(index)) {
                     toolCallsInProgress.set(index, {
                       id: toolCallDelta.id || "",
@@ -271,7 +278,7 @@ class Ordinarius extends BaseLLM {
       // Non-streaming response
       const data = await response.json();
       const choice = data.choices[0];
-      
+
       if (choice?.message?.tool_calls) {
         yield {
           role: "assistant",
@@ -348,12 +355,12 @@ class Ordinarius extends BaseLLM {
       }
 
       const data = await response.json();
-      
+
       // OpenAI format: { data: [{ id: "model-name", ... }] }
       if (data.data && Array.isArray(data.data)) {
         return data.data.map((m: { id: string }) => m.id);
       }
-      
+
       // Alternative format: string array
       if (Array.isArray(data)) {
         return data;

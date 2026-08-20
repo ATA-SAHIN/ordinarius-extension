@@ -27,6 +27,7 @@ import ConfirmationDialog from "../dialogs/ConfirmationDialog";
 import { Button } from "../ui";
 import { HistoryTableRow } from "./HistoryTableRow";
 import { groupSessionsByDate, parseDate } from "./util";
+import { PageHeader } from "../PageHeader";
 
 export function History() {
   const dispatch = useAppDispatch();
@@ -54,7 +55,7 @@ export function History() {
     try {
       minisearch.removeAll();
       minisearch.addAll(
-        allSessionMetadata.map((session) => ({
+        (allSessionMetadata || []).map((session) => ({
           title: session.title,
           sessionId: session.sessionId,
           id: session.sessionId,
@@ -108,7 +109,7 @@ export function History() {
       .sort((a, b) => b.priority - a.priority || b.score - a.score)
       .map((result) => result.id);
 
-    return allSessionMetadata
+    return (allSessionMetadata || [])
       .filter((session) => {
         return searchTerm === "" || sessionIds.includes(session.sessionId);
       })
@@ -150,9 +151,14 @@ export function History() {
   return (
     <div
       style={{ fontSize: getFontSize() }}
-      className="flex flex-1 flex-col overflow-auto overflow-x-hidden px-1"
+      className="flex flex-1 flex-col overflow-auto overflow-x-hidden"
     >
-      <div className="relative my-2 mt-4 flex justify-center space-x-2">
+      <PageHeader
+        title="History"
+        onTitleClick={() => navigate(ROUTES.HOME)}
+        showBorder={false}
+      />
+      <div className="relative my-2 mt-2 flex justify-center space-x-2 px-1">
         <input
           className="bg-vsc-input-background text-vsc-foreground flex-1 rounded-md border border-none py-1 pl-2 pr-8 text-sm outline-none focus:outline-none"
           ref={searchInputRef}
@@ -194,9 +200,8 @@ export function History() {
             {sessionGroups.map((group, groupIndex) => (
               <Fragment key={group.label}>
                 <tr
-                  className={`user-select-none sticky mb-3 ml-2 flex h-6 justify-start text-left text-base font-bold opacity-75 ${
-                    groupIndex === 0 ? "mt-2" : "mt-8"
-                  }`}
+                  className={`user-select-none sticky mb-3 ml-2 flex h-6 justify-start text-left text-base font-bold opacity-75 ${groupIndex === 0 ? "mt-2" : "mt-8"
+                    }`}
                 >
                   <td colSpan={3}>{group.label}</td>
                 </tr>

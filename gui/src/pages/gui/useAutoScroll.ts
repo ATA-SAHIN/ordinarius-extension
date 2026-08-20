@@ -15,9 +15,12 @@ function getNumUserMsgs(history: ChatHistoryItemWithMessageId[]) {
 export const useAutoScroll = (
   ref: React.RefObject<HTMLDivElement>,
   history: ChatHistoryItemWithMessageId[],
+  /** e.g. Ordinarius trace updates without history length changes */
+  extraScrollDeps?: unknown[],
 ) => {
   const [userHasScrolled, setUserHasScrolled] = useState(false);
   const numUserMsgs = useMemo(() => getNumUserMsgs(history), [history?.length]);
+  const extraKey = extraScrollDeps?.join("\0") ?? "";
 
   useEffect(() => {
     setUserHasScrolled(false);
@@ -60,5 +63,5 @@ export const useAutoScroll = (
       resizeObserver.disconnect();
       ref.current?.removeEventListener("scroll", handleScroll);
     };
-  }, [ref, history?.length, userHasScrolled]);
+  }, [ref, history?.length, userHasScrolled, extraKey]);
 };

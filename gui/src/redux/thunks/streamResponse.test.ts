@@ -78,6 +78,14 @@ const mockModifiers: InputModifiers = {
   noContext: false,
 };
 
+/** Matches `buildOrdinariusStreamEnvelope` for default INITIAL_SESSION + agent mode */
+const DEFAULT_TEST_ORDINARIUS_ENVELOPE = {
+  messageMode: "agent" as const,
+  executionMode: "SINGLE" as const,
+  expert: "RA" as const,
+  sessionCorrelationId: "session-123" as const,
+};
+
 export function getRootStateWithClaude(): RootState {
   const state = getEmptyRootState();
   return {
@@ -396,7 +404,9 @@ describe("streamResponseThunk", () => {
 
     expect(mockIdeMessenger.llmStreamChat).toHaveBeenCalledWith(
       {
-        completionOptions: {},
+        completionOptions: {
+          ordinariusEnvelope: DEFAULT_TEST_ORDINARIUS_ENVELOPE,
+        },
         legacySlashCommandData: undefined,
         messageOptions: { precompiled: true },
         messages: [
@@ -1218,7 +1228,9 @@ describe("streamResponseThunk", () => {
 
     expect(mockIdeMessengerAbort.llmStreamChat).toHaveBeenCalledWith(
       {
-        completionOptions: {},
+        completionOptions: {
+          ordinariusEnvelope: DEFAULT_TEST_ORDINARIUS_ENVELOPE,
+        },
         legacySlashCommandData: undefined,
         messageOptions: { precompiled: true },
         messages: [

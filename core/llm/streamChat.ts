@@ -30,7 +30,16 @@ export async function* llmStreamChat(
     completionOptions,
     messages,
     messageOptions,
+    ordinariusEnvelope: topLevelOrdinariusEnvelope,
   } = msg.data;
+
+  const mergedCompletionOptions = {
+    ...completionOptions,
+    ...(topLevelOrdinariusEnvelope &&
+    !completionOptions?.ordinariusEnvelope
+      ? { ordinariusEnvelope: topLevelOrdinariusEnvelope }
+      : {}),
+  };
 
   const model = config.selectedModelByRole.chat;
 
@@ -45,7 +54,7 @@ export async function* llmStreamChat(
     completion: "",
     prompt: "",
     completionOptions: {
-      ...msg.data.completionOptions,
+      ...mergedCompletionOptions,
       model: model?.model,
     },
   };
@@ -91,7 +100,7 @@ export async function* llmStreamChat(
             },
             model.requestOptions,
           ),
-        completionOptions,
+        completionOptions: mergedCompletionOptions,
         abortController,
       });
       let next = await gen.next();
@@ -117,7 +126,7 @@ export async function* llmStreamChat(
       const gen = model.streamChat(
         messages,
         abortController.signal,
-        completionOptions,
+        mergedCompletionOptions,
         messageOptions,
       );
       let next = await gen.next();

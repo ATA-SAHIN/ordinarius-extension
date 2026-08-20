@@ -56,9 +56,16 @@ import { setDialogMessage, setShowDialog } from "../../redux/slices/uiSlice";
 import { RootState } from "../../redux/store";
 import { cancelStream } from "../../redux/thunks/cancelStream";
 import { getLocalStorage, setLocalStorage } from "../../util/localStorage";
+import { collectTurnThinking, lastUserIndex } from "../../util/turnThinking";
+import CursorAgentStack from "../../components/CursorAgentStack";
+import OrdinariusRunTracePanel from "../../components/OrdinariusRunTracePanel";
+import { ToolExecutionBlock } from "../../components/mainInput/ToolExecutionBlock";
+import { PlanModeBar } from "../../components/PlanMode";
+import { QueuedMessagesBar } from "../../components/QueuedMessages";
 import { EmptyChatBody } from "./EmptyChatBody";
 import { ExploreDialogWatcher } from "./ExploreDialogWatcher";
 import { useAutoScroll } from "./useAutoScroll";
+import { ReviewChangesBar } from "../../components/mainInput/ReviewChangesBar";
 
 // Helper function to find the index of the latest conversation summary
 function findLatestSummaryIndex(history: ChatHistoryItem[]): number {
@@ -134,12 +141,20 @@ export function Chat() {
     (state) => state.ui.hasDismissedExploreDialog,
   );
   const mode = useAppSelector((state) => state.session.mode);
+  const ordinariusRunTrace = useAppSelector((state) => state.session.ordinariusRunTrace);
   const currentOrg = useAppSelector(selectCurrentOrg);
   const jetbrains = useMemo(() => {
     return isJetBrains();
   }, []);
 
-  useAutoScroll(stepsDivRef, history);
+  useAutoScroll(stepsDivRef, history, [
+    ordinariusRunTrace.phase,
+    ordinariusRunTrace.entries.length,
+    ordinariusRunTrace.headline,
+    ordinariusRunTrace.planSteps.length,
+    ordinariusRunTrace.exploreStats?.filesRead,
+    ordinariusRunTrace.exploreStats?.searches,
+  ]);
 
   useEffect(() => {
     // Cmd + Backspace to delete current step
@@ -321,6 +336,52 @@ export function Chat() {
     [history],
   );
 
+  const lastAssistantIndex = useMemo(() => {
+    if (!history?.length) return -1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].message.role === "assistant") return i;
+    }
+    return -1;
+  }, [history]);
+
+  // Cursor stack anchors to the first assistant-with-tools after the latest
+  // user message (else latest assistant). Exploring/Thinking/To-dos above edits.
+  const cursorStackIndex = useMemo(() => {
+    if (!history?.length) return -1;
+    const turnStart = lastUserIndex(history) + 1;
+    for (let i = turnStart; i < history.length; i++) {
+      const h = history[i];
+      if (
+        h.message.role === "assistant" &&
+        (h.toolCallStates?.length ?? 0) > 0
+      ) {
+        return i;
+      }
+    }
+    return lastAssistantIndex;
+  }, [history, lastAssistantIndex]);
+
+  const turnThinking = useMemo(
+    () => collectTurnThinking(history ?? [], cursorStackIndex),
+    [history, cursorStackIndex],
+  );
+
+  /** All toolCallStates after the latest user (Cursor Exploring is turn-scoped). */
+  const turnToolCallStates = useMemo(() => {
+    if (!history?.length) return [];
+    const turnStart = lastUserIndex(history) + 1;
+    const out: NonNullable<ChatHistoryItem["toolCallStates"]> = [];
+    const seen = new Set<string>();
+    for (let i = turnStart; i < history.length; i++) {
+      for (const s of history[i].toolCallStates ?? []) {
+        if (seen.has(s.toolCallId)) continue;
+        seen.add(s.toolCallId);
+        out.push(s);
+      }
+    }
+    return out;
+  }, [history]);
+
   const renderChatHistoryItem = useCallback(
     (item: ChatHistoryItemWithMessageId, index: number) => {
       const {
@@ -335,6 +396,8 @@ export function Chat() {
       const latestSummaryIndex = findLatestSummaryIndex(history);
       const isBeforeLatestSummary =
         latestSummaryIndex !== -1 && index < latestSummaryIndex;
+      const turnStart = lastUserIndex(history) + 1;
+      const inCurrentTurn = index >= turnStart;
 
       if (message.role === "user") {
         return (
@@ -357,9 +420,33 @@ export function Chat() {
       }
 
       if (message.role === "assistant") {
+        const isLast = index === (history?.length ?? 0) - 1;
+        const showCursorStack = mode === "agent" && index === cursorStackIndex;
+        const hideExplore =
+          mode === "agent" && inCurrentTurn && cursorStackIndex >= 0;
+        const assistantText = renderChatMessage(message);
+        let lastTurnAssistant = -1;
+        for (let i = (history?.length ?? 0) - 1; i >= turnStart; i--) {
+          if (history![i].message.role === "assistant") {
+            lastTurnAssistant = i;
+            break;
+          }
+        }
+        const isLastTurnAssistant = index === lastTurnAssistant;
+        const hasTools = (toolCallStates?.length ?? 0) > 0;
+        const hasContentMarks = !!toolCallStates?.some(
+          (t) => typeof t.contentMark === "number" && t.contentMark > 0,
+        );
+        // Mid-turn assistants: always hide. Last+tools+marks: hide (closing NL).
+        // Last without tools (or without marks): show StepContainer as the answer.
+        const hideTopBlob =
+          mode === "agent" &&
+          inCurrentTurn &&
+          cursorStackIndex >= 0 &&
+          (!isLastTurnAssistant || (hasTools && hasContentMarks));
+        const showClosing = isLastTurnAssistant && hasTools && hasContentMarks;
         return (
           <>
-            {/* Always render assistant content through normal path */}
             <div className="thread-message">
               <TimelineItem
                 item={item}
@@ -371,28 +458,54 @@ export function Chat() {
                     ? true
                     : stepsOpen[index]!
                 }
-                onToggle={() => {}}
+                onToggle={() => { }}
               >
                 <StepContainer
                   index={index}
-                  isLast={index === (history?.length ?? 0) - 1}
+                  isLast={isLast}
                   item={item}
                   latestSummaryIndex={latestSummaryIndex}
+                  hideMessageContent={hideTopBlob}
                 />
               </TimelineItem>
             </div>
+
+            {/* Soft-heal host (invisible) + Cursor Exploring/Thinking/To-dos */}
+            {showCursorStack && (
+              <div data-testid="cursor-stack-before-tools">
+                <OrdinariusRunTracePanel />
+                <CursorAgentStack
+                  toolCallStates={turnToolCallStates}
+                  thinkingText={turnThinking.text}
+                  thinkingInProgress={turnThinking.inProgress}
+                />
+              </div>
+            )}
 
             {toolCallStates && (
               <ToolCallDiv
                 toolCallStates={toolCallStates}
                 historyIndex={index}
+                assistantContent={assistantText}
+                hideExploreTools={hideExplore}
+                showClosingNarration={showClosing}
               />
             )}
           </>
         );
       }
 
+      // Thinking messages render inside CursorAgentStack for the active turn
       if (message.role === "thinking") {
+        const turnStart = lastUserIndex(history) + 1;
+        const inActiveTurn =
+          mode === "agent" &&
+          cursorStackIndex >= 0 &&
+          index >= turnStart &&
+          index <= cursorStackIndex + 20;
+        if (inActiveTurn && (turnThinking.text || turnThinking.inProgress)) {
+          return null;
+        }
         return (
           <div className={isBeforeLatestSummary ? "opacity-50" : ""}>
             <ThinkingBlockPeek
@@ -416,7 +529,7 @@ export function Chat() {
             open={
               typeof stepsOpen[index] === "undefined" ? true : stepsOpen[index]!
             }
-            onToggle={() => {}}
+            onToggle={() => { }}
           >
             <StepContainer
               index={index}
@@ -428,7 +541,17 @@ export function Chat() {
         </div>
       );
     },
-    [sendInput, isLastUserInput, history, stepsOpen, isStreaming],
+    [
+      sendInput,
+      isLastUserInput,
+      history,
+      stepsOpen,
+      isStreaming,
+      mode,
+      cursorStackIndex,
+      turnThinking,
+      turnToolCallStates,
+    ],
   );
 
   const showScrollbar = showChatScrollbar ?? window.innerHeight > 5000;
@@ -436,6 +559,8 @@ export function Chat() {
   return (
     <>
       {!!showSessionTabs && !isInEdit && <TabBar ref={tabsRef} />}
+      <PlanModeBar />
+      <QueuedMessagesBar />
       {widget}
 
       <StepsDiv
@@ -460,11 +585,29 @@ export function Chat() {
               >
                 {renderChatHistoryItem(item, index)}
               </ErrorBoundary>
+              {/* Early turn: soft-heal + Thinking before first assistant-with-tools */}
+              {index === (history?.length ?? 0) - 1 &&
+                mode === "agent" &&
+                cursorStackIndex < 0 && (
+                  <>
+                    <OrdinariusRunTracePanel />
+                    {(turnThinking.text || turnThinking.inProgress) && (
+                      <CursorAgentStack
+                        thinkingText={turnThinking.text}
+                        thinkingInProgress={turnThinking.inProgress}
+                      />
+                    )}
+                  </>
+                )}
+              {index === (history?.length ?? 0) - 1 && isStreaming && (
+                <ToolExecutionBlock />
+              )}
               {index === (history?.length ?? 0) - 1 && <InlineErrorMessage />}
             </div>
           ))}
       </StepsDiv>
       <div className={"relative"}>
+        <ReviewChangesBar />
         <ContinueInputBox
           isMainInput
           isLastUserInput={false}

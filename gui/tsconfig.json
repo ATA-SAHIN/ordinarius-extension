@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ESNext",
+    "experimentalDecorators": true,
     "useDefineForClassFields": true,
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "allowJs": false,
@@ -10,9 +11,10 @@
     "strict": true,
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "jsx": "react-jsx",
     "noEmitOnError": false,
@@ -20,5 +22,8 @@
     // Disabled for now since it's causing too many errors
   },
   "include": ["src", "../src/util/messenger.ts"],
+  "exclude": [
+    "../../openclaw/src/**/*"
+  ],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

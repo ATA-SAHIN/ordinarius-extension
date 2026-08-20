@@ -123,6 +123,7 @@ export class OpenWebUIWebviewViewProvider
             background: #171717;
         }
         .status-bar {
+            display: none; /* Hidden - debug only */
             position: fixed;
             top: 4px;
             right: 4px;
@@ -133,7 +134,6 @@ export class OpenWebUIWebviewViewProvider
             border-radius: 4px;
             font-size: 11px;
             font-family: var(--vscode-font-family, system-ui);
-            display: flex;
             align-items: center;
             gap: 6px;
             backdrop-filter: blur(4px);

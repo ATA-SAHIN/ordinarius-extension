@@ -135,7 +135,7 @@ export class JumpManager {
       // NOTE: it's critical to use svgBuilder.newInstance.
       // svgBuilder holds state of previously created SVGs,
       // so you end up with SVGs stacking on top of each other and being interleaved.
-      const builder = svgBuilder.newInstance
+      const builder: any = svgBuilder.newInstance
         ? svgBuilder.newInstance()
         : svgBuilder;
       const svgContent = builder

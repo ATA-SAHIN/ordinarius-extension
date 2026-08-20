@@ -12,7 +12,7 @@ function tryParseJsonToolCall(
 ): ToolCallDelta[] | undefined {
   // Check if this is a JSON tool call or JSON codeblock
   let jsonStr: string;
-  
+
   if (buffer.startsWith("JSON_TOOL_CALL:")) {
     jsonStr = buffer.substring("JSON_TOOL_CALL:".length).trim();
   } else if (buffer.startsWith("JSON_CODEBLOCK:")) {
@@ -26,10 +26,18 @@ function tryParseJsonToolCall(
     jsonStr = content.substring(content.indexOf("{"));
     // Remove closing ``` if present
     jsonStr = jsonStr.replace(/```\s*$/, "").trim();
+  } else if (buffer.trim().startsWith("{")) {
+    // Directly capture raw JSON payload without OpenClaw Gateway prefixes
+    const content = buffer.trim();
+    // Use heuristic to avoid parsing standard curly braces in human text until we see "name":
+    if (!content.includes('"name"')) {
+      return undefined;
+    }
+    jsonStr = content;
   } else {
     return undefined;
   }
-  
+
   // Try to find complete JSON
   let braceCount = 0;
   let jsonEnd = -1;
@@ -49,27 +57,35 @@ function tryParseJsonToolCall(
   }
 
   try {
-    const json = JSON.parse(jsonStr.substring(0, jsonEnd));
+    const rawTarget = jsonStr.substring(0, jsonEnd);
+    const json = JSON.parse(rawTarget);
     const toolName = json.name || json.function?.name || "";
     const args = json.arguments || json.function?.arguments || {};
-    
+
     if (!toolName) {
       return undefined;
     }
 
     state.done = true;
-    
+
     // Create deltas for the complete tool call
     const deltas: ToolCallDelta[] = [];
     deltas.push(createDelta(toolName, "", state.toolCallId));
-    
+
     // Add arguments
     const argsStr = typeof args === "string" ? args : JSON.stringify(args);
     deltas.push(createDelta("", argsStr, state.toolCallId));
-    
+
     return deltas;
   } catch (e) {
-    console.warn("Failed to parse JSON tool call:", e);
+    if ((e as Error).name === "SyntaxError") {
+      // Stream is incomplete or JSON has inner brace strings tricking the naive byte counter.
+      // E.g: {"url": "http://"} (brace inside string)
+      // Log the exact payload to debug, but otherwise wait for more chunks.
+      console.debug(`[ToolParser] Warning: JSON chunk SyntaxError. jsonEnd=${jsonEnd}, bufferFragment=${JSON.stringify(jsonStr)}`);
+    } else {
+      console.warn("Failed to parse JSON tool call:", e);
+    }
     return undefined;
   }
 }
@@ -101,8 +117,13 @@ export function handleToolCallBuffer(
 
   // Check for JSON tool call format (JSON_TOOL_CALL or JSON_CODEBLOCK)
   const fullBuffer = state.lineChunks.flat().join("");
-  if (fullBuffer.startsWith("JSON_TOOL_CALL:") || fullBuffer.startsWith("JSON_CODEBLOCK:")) {
-    const jsonDeltas = tryParseJsonToolCall(fullBuffer, state);
+  const trimmedBuffer = fullBuffer.trim();
+  if (
+    trimmedBuffer.startsWith("JSON_TOOL_CALL:") ||
+    trimmedBuffer.startsWith("JSON_CODEBLOCK:") ||
+    (trimmedBuffer.startsWith("{") && trimmedBuffer.includes('"name"'))
+  ) {
+    const jsonDeltas = tryParseJsonToolCall(trimmedBuffer, state);
     if (jsonDeltas && jsonDeltas.length > 0) {
       pendingJsonDeltas = jsonDeltas.slice(1);
       return jsonDeltas[0];
@@ -133,7 +154,13 @@ export function handleToolCallBuffer(
     // Tool name line - process once line 2 is reached
     case 1:
       if (isNewLine) {
-        const name = (line.split(/tool_?name:/i)[1] ?? "").trim();
+        // Support both "tool_name: abc" and "name: abc"
+        let name = (line.split(/(?:tool_?)?name:/i)[1] ?? "").trim();
+        // If the regex failed, maybe the LLM just wrote the tool name directly or used "Tool: "
+        if (!name && line.trim()) {
+          const stripped = line.trim().replace(/^tool:\s*/i, "");
+          if (stripped && !stripped.includes(" ")) name = stripped; // Must be a single token
+        }
         if (!name) {
           throw new Error("Invalid tool name");
         }

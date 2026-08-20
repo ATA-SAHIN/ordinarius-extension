@@ -10,6 +10,7 @@ mockIdeMessenger.responses["history/list"] = [
     sessionId: "session-1",
     dateCreated: new Date().toString(),
     workspaceDirectory: "/tmp",
+    createdAt: Date.now(),
   },
   {
     title: "Remote Agent",
@@ -18,6 +19,7 @@ mockIdeMessenger.responses["history/list"] = [
     workspaceDirectory: "",
     isRemote: true,
     remoteId: "agent-123",
+    createdAt: Date.now(),
   },
 ];
 describe("history Page test", () => {
